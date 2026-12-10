@@ -2,6 +2,40 @@
 #include <string.h>
 
 Binding *locals;
+MapType *map_types;
+
+int intern_map_type(Token declaration, Type key, Type value, Token referent) {
+    for (MapType *type = map_types; type; type = type->next)
+        if (type->key == key && type->value == value &&
+            ((value != WEAK && value != EMBEDDED) ||
+             (token_module(type->referent_name) == token_module(referent) &&
+                               equal(type->referent_name.text, referent.text))))
+            return type->id;
+    MapType *type = allocate(sizeof(*type));
+    *type = (MapType){.id = map_types ? map_types->id - 1 : -1, .key = key, .value = value,
+                      .declaration = declaration, .referent_name = referent, .next = map_types};
+    map_types = type;
+    return type->id;
+}
+
+MapType *map_type(int id) {
+    for (MapType *type = map_types; type; type = type->next)
+        if (type->id == id)
+            return type;
+    return NULL;
+}
+
+int map_key_supported(Type type) {
+    if (type == INTEGER || type == BOOL || type == TEXT)
+        return 1;
+    StructType *structure = struct_for_type(type);
+    if (!structure)
+        return 0;
+    for (Binding *field = structure->fields; field; field = field->next)
+        if (!map_key_supported(field->type))
+            return 0;
+    return 1;
+}
 Class *current_class;
 StructType *current_struct;
 StructType *struct_layouts;
@@ -271,6 +305,15 @@ static Binding *lookup_binding(Expression *e) {
         binding = resolve_field(e);
     else if (e->kind == INDEX) {
         Binding *list = resolve_list_receiver(e);
+        if (list->list_type < 0) {
+            MapType *map = map_type(list->list_type);
+            if (map->value != WEAK && map->value != EMBEDDED)
+                return NULL;
+            binding = allocate(sizeof(*binding));
+            binding->type = map->value;
+            binding->class_type = map->referent;
+            return binding;
+        }
         if (list->list_type >= LIST_VALUE_BASE)
             return NULL;
         binding = allocate(sizeof(*binding));
@@ -288,7 +331,7 @@ Binding *object_binding(Expression *e) {
 }
 
 Class *reference_class(Token name, int list_type) {
-    if (list_type >= LIST_VALUE_BASE)
+    if (list_type < 0 || list_type >= LIST_VALUE_BASE)
         return NULL;
     Class *type = require_class(name);
     if (list_type == LIST_EMBED && type->interface_type)
@@ -339,13 +382,32 @@ Binding *resolve_field(Expression *e) {
 
 const StringOperation *string_operation(Token method) {
     static const StringOperation operations[] = {
-        {"contains", "vo_string_contains", BOOL, 1},
-        {"startsWith", "vo_string_starts_with", BOOL, 1},
-        {"endsWith", "vo_string_ends_with", BOOL, 1},
-        {"byteLength", "vo_string_byte_length", INTEGER, 0},
-        {"codePointCount", "vo_string_code_point_count", INTEGER, 0},
-        {"trim", "vo_string_trim", TEXT, 0},
-        {"replaceAll", "vo_string_replace_all", TEXT, 2}
+        {"contains", "vo_string_contains", BOOL, {TEXT}},
+        {"containsAny", "vo_string_contains_any", BOOL, {TEXT}},
+        {"containsRune", "vo_string_contains_rune", BOOL, {INTEGER}},
+        {"indexOf", "vo_string_index_of", INTEGER, {TEXT}},
+        {"lastIndexOf", "vo_string_last_index_of", INTEGER, {TEXT}},
+        {"slice", "vo_string_slice", TEXT, {INTEGER, INTEGER}},
+        {"count", "vo_string_count", INTEGER, {TEXT}},
+        {"startsWith", "vo_string_starts_with", BOOL, {TEXT}},
+        {"endsWith", "vo_string_ends_with", BOOL, {TEXT}},
+        {"trimPrefix", "vo_string_trim_prefix", TEXT, {TEXT}},
+        {"trimSuffix", "vo_string_trim_suffix", TEXT, {TEXT}},
+        {"byteLength", "vo_string_byte_length", INTEGER, {0}},
+        {"codePointCount", "vo_string_code_point_count", INTEGER, {0}},
+        {"trim", "vo_string_trim", TEXT, {0}},
+        {"trimSpace", "vo_string_trim", TEXT, {0}},
+        {"trimChars", "vo_string_trim_chars", TEXT, {TEXT}},
+        {"trimLeft", "vo_string_trim_left", TEXT, {TEXT}},
+        {"trimRight", "vo_string_trim_right", TEXT, {TEXT}},
+        {"replace", "vo_string_replace_matches", TEXT, {TEXT, TEXT, INTEGER}},
+        {"replaceAll", "vo_string_replace_all", TEXT, {TEXT, TEXT}},
+        {"repeat", "vo_string_repeat", TEXT, {INTEGER}},
+        {"toLower", "vo_string_to_lower", TEXT, {0}},
+        {"toUpper", "vo_string_to_upper", TEXT, {0}},
+        {"toTitle", "vo_string_to_title", TEXT, {0}},
+        {"equalFold", "vo_string_equal_fold", BOOL, {TEXT}},
+        {"compare", "vo_string_compare", INTEGER, {TEXT}}
     };
     for (size_t i = 0; i < sizeof operations / sizeof operations[0]; ++i)
         if (equal(method.text, operations[i].name))
@@ -353,6 +415,16 @@ const StringOperation *string_operation(Token method) {
     locate(method);
     fail("unknown string method '%s'", method.text);
     return NULL;
+}
+
+Type common_list_method(const char *name) {
+    if (equal(name, "count") || equal(name, "capacity"))
+        return INTEGER;
+    if (equal(name, "isEmpty"))
+        return BOOL;
+    if (equal(name, "clear") || equal(name, "reserve"))
+        return VOID;
+    return INVALID;
 }
 
 Type hint(Expression *e) {
@@ -365,6 +437,8 @@ Type hint(Expression *e) {
         return INVALID;
     case INDEX: {
         int list_type = resolve_list_receiver(e)->list_type;
+        if (list_type < 0)
+            return base_value_type(map_type(list_type)->value);
         return list_type >= LIST_VALUE_BASE ? base_value_type(list_type - LIST_VALUE_BASE) :
                list_type == LIST_WEAK ? WEAK : EMBEDDED;
     }
@@ -376,7 +450,25 @@ Type hint(Expression *e) {
         if (structure)
             return base_value_type(resolve_struct_method(e, structure)->type);
         Binding *receiver = object_binding(e->left);
+        if (receiver->list_type < 0) {
+            if (equal(e->token.text, "containsKey") || equal(e->token.text, "remove") ||
+                equal(e->token.text, "isEmpty"))
+                return BOOL;
+            if (equal(e->token.text, "count") || equal(e->token.text, "removeExpired"))
+                return INTEGER;
+            return VOID;
+        }
+        Type common = receiver->list_type ? common_list_method(e->token.text) : INVALID;
+        if (common)
+            return common;
         if (receiver->list_type == LIST_WEAK && equal(e->token.text, "removeExpired"))
+            return INTEGER;
+        if (receiver->list_type == LIST_VALUE_BASE + TEXT && equal(e->token.text, "join"))
+            return TEXT;
+        if (receiver->list_type && (equal(e->token.text, "contains") || equal(e->token.text, "remove")))
+            return BOOL;
+        if (receiver->list_type && (equal(e->token.text, "indexOf") || equal(e->token.text, "lastIndexOf") ||
+                                    equal(e->token.text, "removeAll")))
             return INTEGER;
         return receiver->list_type ? VOID : base_value_type(resolve_method(e, receiver)->type);
     }
@@ -686,6 +778,16 @@ static void infer_struct_mutation(void) {
 
 void validate_functions(int require_main) {
     validate_structs();
+    for (MapType *type = map_types; type; type = type->next) {
+        if (!map_key_supported(type->key)) {
+            locate(type->declaration);
+            fail("type '%s' is not a supported map key", type_name(type->key));
+        }
+        if (type->value == WEAK || type->value == EMBEDDED)
+            type->referent = require_class(type->referent_name);
+        if (type->value == EMBEDDED && type->referent->interface_type)
+            fail("an embedded map requires a class value type");
+    }
     infer_struct_mutation();
     for (Class *class_type = classes; class_type; class_type = class_type->next) {
         locate(class_type->name);

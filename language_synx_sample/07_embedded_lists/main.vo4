@@ -15,8 +15,8 @@ void main() {
         Nhóm s_nhóm = new Nhóm();
         s_nhóm.e_danh_sách = new List<embed Nút>();
         List<embed Nút> w_danh_sách = s_nhóm.e_danh_sách;
-        w_danh_sách?.appendNew();
-        w_danh_sách?.appendNew();
+        w_danh_sách?.add(new Nút());
+        w_danh_sách?.add(new Nút());
         w_đầu = w_danh_sách?.[0];
         w_còn_lại = w_danh_sách?.[1];
         w_đầu?.v_giá_trị = 10;

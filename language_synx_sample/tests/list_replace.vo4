@@ -1,0 +1,56 @@
+class Box { List<embed Node> e_nodes; }
+class Child { string v_label; }
+class Empty {}
+
+class Node {
+    string v_label;
+    Child e_child;
+
+    constructor(string v_label, Box w_box) {
+        this.v_label = v_label + ":node";
+        this.e_child = new Child();
+        this.e_child?.v_label = v_label + ":child";
+        if (w_box != null) { w_box?.e_nodes = null; }
+    }
+}
+
+void main() {
+    List<string> s_words = new List<string>();
+    s_words.add("old:" + "word");
+    s_words.add("tail");
+    for (string v_word in s_words) {
+        s_words.replaceAt(0, "new:" + "word");
+        print(v_word == "old:word" && s_words.join("|") == "new:word|tail");
+        break;
+    }
+
+    List<weak Empty> s_weak = new List<weak Empty>();
+    Empty s_first = new Empty();
+    Empty s_second = new Empty();
+    s_weak.add(s_first);
+    s_weak.replaceAt(0, s_second);
+    print(s_weak.count() == 1 && s_weak[0] != null);
+    s_weak.replaceAt(0, null);
+    print(s_weak[0] == null && s_weak.count() == 1);
+
+    List<embed Empty> s_simple = new List<embed Empty>();
+    s_simple.add(new Empty());
+    Empty w_previous = s_simple[0];
+    s_simple.replaceAt(0, new Empty());
+    print(w_previous == null && s_simple.count() == 1);
+
+    Box s_box = new Box();
+    s_box.e_nodes = new List<embed Node>();
+    List<embed Node> w_nodes = s_box.e_nodes;
+    w_nodes?.add(new Node("old", null));
+    w_nodes?.add(new Node("tail", null));
+    Node w_old = w_nodes?.[0];
+    Child w_old_child = w_old?.e_child;
+    Node w_tail = w_nodes?.[1];
+    w_nodes?.replaceAt(0, new Node("fresh:" + "value", null));
+    print(w_old == null && w_old_child == null);
+    print((w_nodes?.count() ?? 0) == 2 && (w_tail?.v_label ?? "") == "tail:node");
+    print((w_nodes?.[0]?.e_child?.v_label ?? "") == "fresh:value:child");
+    w_nodes?.replaceAt(0, new Node("discarded", s_box));
+    print(w_nodes == null && w_tail == null);
+}

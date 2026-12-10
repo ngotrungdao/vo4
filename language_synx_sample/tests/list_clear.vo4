@@ -1,0 +1,41 @@
+class Note {}
+class Box { List<embed Note> e_notes; }
+
+void main() {
+    List<string?> s_labels = new List<string?>();
+    print(s_labels.isEmpty() && s_labels.count() == 0);
+    s_labels.add("retained:" + "label");
+    s_labels.add(null);
+    string v_label = s_labels[0] ?? "";
+    print(s_labels.count() == 2 && s_labels.isEmpty() == false);
+    s_labels.clear();
+    print(s_labels.isEmpty() && s_labels.count() == 0 && v_label == "retained:label");
+    s_labels.clear();
+    s_labels.add("fresh:" + "label");
+    print(s_labels.count() == 1 && s_labels[0] == "fresh:label");
+
+    Note s_target = new Note();
+    List<weak Note> s_weak = new List<weak Note>();
+    s_weak.add(s_target);
+    s_weak.add(null);
+    print(s_weak.count() == 2 && s_weak.isEmpty() == false);
+    List<weak Note> w_alias = s_weak;
+    w_alias?.clear();
+    print((w_alias?.isEmpty() ?? false) && (w_alias?.count() ?? -1) == 0);
+    s_weak.add(s_target);
+    print(s_weak[0] != null && s_weak.count() == 1);
+    s_weak.clear();
+
+    Box s_box = new Box();
+    print(s_box.e_notes?.count() == null && s_box.e_notes?.isEmpty() == null);
+    s_box.e_notes?.clear();
+    s_box.e_notes = new List<embed Note>();
+    s_box.e_notes?.add(new Note());
+    s_box.e_notes?.add(new Note());
+    Note w_child = s_box.e_notes?.[0];
+    print((s_box.e_notes?.count() ?? -1) == 2 && (s_box.e_notes?.isEmpty() ?? true) == false);
+    s_box.e_notes?.clear();
+    print(w_child == null && (s_box.e_notes?.isEmpty() ?? false));
+    s_box.e_notes?.add(new Note());
+    print((s_box.e_notes?.count() ?? -1) == 1 && s_box.e_notes?.[0] != null);
+}

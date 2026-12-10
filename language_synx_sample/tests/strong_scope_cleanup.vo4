@@ -1,0 +1,95 @@
+class Note { int64 v_marker; }
+class Observer { Note w_note; }
+
+void check_branch(bool v_then) {
+    Note w_note;
+    if (v_then) {
+        Note s_then = new Note();
+        s_then.v_marker = 1;
+        w_note = s_then;
+    } else {
+        Note s_else = new Note();
+        s_else.v_marker = 2;
+        w_note = s_else;
+    }
+    print(w_note == null);
+}
+
+void check_while() {
+    Note w_previous;
+    int64 v_step = 0;
+    while (v_step < 3) {
+        print(w_previous == null);
+        Note s_current = new Note();
+        w_previous = s_current;
+        v_step = v_step + 1;
+        if (v_step == 2) { continue; }
+        if (v_step == 3) { break; }
+    }
+    print(w_previous == null && v_step == 3);
+
+    while (v_step == 3) {
+        Note s_last = new Note();
+        w_previous = s_last;
+        v_step = v_step + 1;
+    }
+    print(w_previous == null && v_step == 4);
+}
+
+void check_for_in() {
+    List<int64> s_steps = new List<int64>();
+    s_steps.add(1);
+    s_steps.add(2);
+    s_steps.add(3);
+    s_steps.add(4);
+
+    Note w_previous;
+    int64 v_last = 0;
+    for (int64 v_step in s_steps) {
+        print(w_previous == null);
+        Note s_current = new Note();
+        w_previous = s_current;
+        v_last = v_step;
+        if (v_step == 2) { continue; }
+        if (v_step == 3) { break; }
+    }
+    print(w_previous == null && v_last == 3);
+
+    for (int64 v_step_again in s_steps) {
+        print(w_previous == null);
+        Note s_each = new Note();
+        w_previous = s_each;
+        v_last = v_step_again;
+    }
+    print(w_previous == null && v_last == 4);
+}
+
+int64 exit_early(Observer w_observer) {
+    List<int64> s_steps = new List<int64>();
+    s_steps.add(42);
+    for (int64 v_step in s_steps) {
+        while (true) {
+            if (v_step == 42) {
+                Note s_returning = new Note();
+                w_observer?.w_note = s_returning;
+                return v_step;
+            }
+            break;
+        }
+    }
+    return 0;
+}
+
+void main() {
+    check_branch(true);
+    check_branch(false);
+    check_while();
+    check_for_in();
+    {
+        Observer s_observer = new Observer();
+        print(exit_early(s_observer) == 42 && s_observer.w_note == null);
+    }
+
+    // The allocation probe checks that all earlier allocations are gone here.
+    Note s_checkpoint = new Note();
+}

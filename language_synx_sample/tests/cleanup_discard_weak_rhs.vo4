@@ -15,7 +15,7 @@ void main() {
     s_box.e_node = new Node();
     Node w_destination = s_box.e_node;
     List<embed Node> s_sources = new List<embed Node>();
-    s_sources.appendNew();
+    s_sources.add(new Node());
     s_sources[0]?.v_value = 17;
 
     // The RHS produces a weak handle after the destination dies.

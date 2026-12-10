@@ -1,0 +1,24 @@
+class Child { string v_payload; }
+
+class Item {
+    string v_payload;
+    Child e_child;
+
+    constructor(string v_payload, List<embed Item> w_list) {
+        this.v_payload = v_payload + ":item";
+        this.e_child = new Child();
+        this.e_child?.v_payload = v_payload + ":child";
+        if (w_list != null) {
+            w_list?.clear();
+            print(this.e_child?.v_payload ?? "");
+        }
+    }
+}
+
+void main() {
+    List<embed Item> s_items = new List<embed Item>();
+    s_items.add(new Item("original", null));
+
+    // Position 1 is valid until the constructor clears the list.
+    s_items.insertAt(1, new Item("staged" + ":value", s_items));
+}

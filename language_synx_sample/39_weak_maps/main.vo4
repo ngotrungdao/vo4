@@ -1,0 +1,14 @@
+class Person { string v_name; }
+
+void main() {
+    Map<string, weak Person> s_people = new Map<string, weak Person>();
+    {
+        Person s_person = new Person();
+        s_person.v_name = "Bình";
+        s_people.insert("bình", s_person);
+        print(s_people["bình"]?.v_name ?? "");
+    }
+    print(s_people.containsKey("bình"));
+    print(s_people["bình"] == null);
+    print(s_people.removeExpired());
+}

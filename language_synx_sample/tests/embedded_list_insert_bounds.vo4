@@ -1,0 +1,12 @@
+class Item {
+    constructor(int64 v_number) {}
+}
+
+int64 must_skip() {
+    return 1 : 0;
+}
+
+void main() {
+    List<embed Item> s_items = new List<embed Item>();
+    s_items.insertAt(1, new Item(must_skip()));
+}

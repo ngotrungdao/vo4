@@ -1,0 +1,45 @@
+string build(string v_input) {
+    return v_input.trimPrefix("prefix:").trimSuffix(":end").repeat(3);
+}
+
+void main() {
+    string v_text = "😀Bình, Bình";
+    print(v_text.indexOf("Bình"));
+    print(v_text.lastIndexOf("Bình"));
+    print(v_text.indexOf("missing"));
+    print(v_text.lastIndexOf("missing"));
+    print(v_text.indexOf(""));
+    print(v_text.lastIndexOf(""));
+    print(v_text.containsAny("xì"));
+    print(v_text.containsAny(""));
+    print(v_text.containsAny("xyz"));
+    print(v_text.containsRune(128512));
+    print(v_text.containsRune(55296));
+    print(v_text.containsRune(-1));
+    print(v_text.count(""));
+    print("aaaaa".count("aa"));
+    print("".count(""));
+    print("a".compare("aa"));
+    print("é".compare("a"));
+    print("é".compare("é"));
+    print("««abc»»".trimPrefix("«").trimSuffix("»") == "«abc»");
+    print("abc".trimPrefix("x").trimSuffix("") == "abc");
+    print("«abc»".trimChars("«»") == "abc");
+    print("««abc»".trimLeft("«") == "abc»");
+    print("«abc»»".trimRight("»") == "«abc");
+    print("««".trimLeft("«") == "");
+    print("»»".trimRight("»") == "");
+    print("  hi  ".trimSpace() == "hi");
+    print("aaaa".replace("a", "b", 2));
+    print("aaaa".replace("a", "b", 0));
+    print("aaaa".replace("a", "b", -1));
+    print("éé".replace("", "|", 2) == "|é|é");
+    print("é".replace("", "|", 3) == "|é|");
+    print("".replace("", "|", 1));
+    print("nonempty".repeat(0) == "");
+    print("".repeat(9223372036854775807) == "");
+    string v_result = build("prefix:😀:end");
+    print(v_result.byteLength());
+    v_result = (" " + v_result + " ").trim().repeat(8);
+    print(v_result.codePointCount());
+}

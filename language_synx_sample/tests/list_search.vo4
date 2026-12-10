@@ -1,0 +1,69 @@
+struct Point {
+    int64 v_x;
+    int64? v_y;
+}
+
+class Box { List<string> e_words; }
+
+string retarget(Box w_box) {
+    w_box?.e_words = new List<string>();
+    w_box?.e_words?.add("new");
+    return "discarded:" + "needle";
+}
+
+string update(List<string> w_words) {
+    w_words?.reserve(25);
+    w_words?.replaceAt(0, "updated");
+    return "updated";
+}
+
+int64 find_owned(List<string> w_words) {
+    string v_needle = "dynamic:" + "match";
+    return w_words?.indexOf(v_needle) ?? -2;
+}
+
+void main() {
+    List<int64> s_numbers = new List<int64>();
+    print(s_numbers.contains(0) == false && s_numbers.indexOf(0) == -1);
+    s_numbers.add(0);
+    s_numbers.add(9);
+    s_numbers.add(0);
+    print(s_numbers.contains(9) && s_numbers.indexOf(0) == 0 && s_numbers.indexOf(9) == 1);
+
+    List<bool> s_flags = new List<bool>();
+    s_flags.add(false);
+    print(s_flags.indexOf(false) == 0 && s_flags.contains(true) == false);
+    List<float64> s_floats = new List<float64>();
+    s_floats.add(-0.0);
+    print(s_floats.contains(0.0) && s_floats.indexOf(0.0) == 0);
+
+    List<string?> s_nullable = new List<string?>();
+    s_nullable.add(null);
+    s_nullable.add("");
+    s_nullable.add("dynamic:" + "match");
+    print(s_nullable.contains(null) && s_nullable.indexOf(null) == 0);
+    print(s_nullable.indexOf("") == 1 && s_nullable.indexOf("dynamic:" + "match") == 2);
+    print(s_nullable.contains("missing") == false);
+    s_nullable.clear();
+
+    List<Point> s_points = new List<Point>();
+    s_points.add(Point(7, null));
+    s_points.add(Point(7, 1));
+    print(s_points.indexOf(Point(7, null)) == 0 && s_points.contains(Point(7, 1)));
+    print(s_points.contains(Point(7, 2)) == false);
+
+    List<string> s_words = new List<string>();
+    s_words.add("é");
+    s_words.add("dynamic:" + "match");
+    print(s_words.contains("é") == false && find_owned(s_words) == 1);
+    print(s_words.indexOf(update(s_words)) == 0 && s_words.capacity() == 25);
+
+    Box s_box = new Box();
+    print(s_box.e_words?.indexOf(retarget(s_box)) == null && s_box.e_words?.contains("new") == null);
+    s_box.e_words = new List<string>();
+    s_box.e_words?.add("old");
+    List<string> w_old = s_box.e_words;
+    print(w_old?.contains(retarget(s_box)) == null);
+    print((s_box.e_words?.indexOf("new") ?? -1) == 0);
+    print((s_box.e_words?.indexOf("missing") ?? -2) == -1);
+}

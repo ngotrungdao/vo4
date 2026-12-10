@@ -1,0 +1,10 @@
+void main() {
+    Map<string, int64> s_scores = new Map<string, int64>();
+    s_scores.insert("Bình", 7);
+    s_scores["An"] = 9;
+    s_scores["Bình"] = 8;
+    for (string v_name in s_scores) {
+        print(`${v_name}: ${s_scores[v_name] ?? 0}`);
+    }
+    print(s_scores.containsKey("Đào"));
+}

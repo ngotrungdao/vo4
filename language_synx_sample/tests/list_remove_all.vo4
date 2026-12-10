@@ -1,0 +1,70 @@
+class Child { string v_label; }
+class Item { int64 v_number; Child e_child; }
+class Box { List<weak Item> e_items; }
+
+int64 expire_list(Box w_box) {
+    w_box?.e_items = null;
+    return 0;
+}
+
+void main() {
+    List<string> s_words = new List<string>();
+    print(s_words.removeAll("absent") == 0);
+    s_words.add("owned:" + "value");
+    s_words.add("first");
+    s_words.add("owned:" + "value");
+    s_words.add("second");
+    s_words.add("owned:" + "value");
+    int64 v_capacity = s_words.capacity();
+    print(s_words.removeAll(s_words[0]) == 3 && s_words.join("|") == "first|second");
+    print(s_words.capacity() == v_capacity);
+    for (string v_word in s_words) {
+        print(s_words.removeAll("missing:" + "word") == 0);
+        break;
+    }
+
+    List<string?> s_optional = new List<string?>();
+    s_optional.add(null);
+    s_optional.add("");
+    s_optional.add(null);
+    print(s_optional.removeAll(null) == 2 && s_optional.count() == 1 && s_optional[0] == "");
+    print(s_optional.removeAll("") == 1 && s_optional.isEmpty());
+
+    List<weak Item> s_weak = new List<weak Item>();
+    Item s_survivor = new Item();
+    s_survivor.v_number = 9;
+    Item w_expired;
+    {
+        Item s_target = new Item();
+        w_expired = s_target;
+        s_weak.add(s_survivor);
+        s_weak.add(s_target);
+        s_weak.add(s_survivor);
+        s_weak.add(s_target);
+        s_weak.add(null);
+        s_weak.add(s_target);
+        print(s_weak.removeAll(s_target) == 3 && s_weak.count() == 3 && w_expired != null);
+        s_weak.insertAt(0, s_target);
+        s_weak.add(s_target);
+    }
+    print(w_expired == null && s_weak.removeAll(w_expired) == 3);
+    print(s_weak.count() == 2 && (s_weak[0]?.v_number ?? 0) == 9 && (s_weak[1]?.v_number ?? 0) == 9);
+    print(s_weak.removeAll(s_survivor) == 2 && s_weak.isEmpty() && s_survivor.v_number == 9);
+
+    List<embed Item> s_owned = new List<embed Item>();
+    s_owned.add(new Item());
+    s_owned.add(new Item());
+    s_owned[0]?.e_child = new Child();
+    s_owned[0]?.e_child?.v_label = "owned:" + "subtree";
+    Item w_first = s_owned[0];
+    Child w_child = w_first?.e_child;
+    Item w_second = s_owned[1];
+    print(s_owned.removeAll(s_owned[0]) == 1);
+    print(w_first == null && w_child == null && s_owned.indexOf(w_second) == 0);
+    print(s_owned.removeAll(w_first) == 0 && s_owned.count() == 1);
+
+    Box s_box = new Box();
+    s_box.e_items = new List<weak Item>();
+    List<weak Item> w_list = s_box.e_items;
+    print(w_list?.removeAll(s_owned[expire_list(s_box)]) == null && w_list == null);
+}

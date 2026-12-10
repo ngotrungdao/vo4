@@ -1,0 +1,13 @@
+string shrink(List<string> w_words) {
+    w_words?.removeAll("tail");
+    w_words?.reserve(32);
+    return "now:" + "invalid";
+}
+
+void main() {
+    List<string> s_words = new List<string>();
+    s_words.add("keep:" + "word");
+    s_words.add("tail");
+    s_words.add("tail");
+    s_words.replaceAt(2, shrink(s_words));
+}

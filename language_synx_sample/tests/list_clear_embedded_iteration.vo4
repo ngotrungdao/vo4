@@ -1,0 +1,10 @@
+class Note {}
+
+void main() {
+    List<embed Note> s_list = new List<embed Note>();
+    s_list.add(new Note());
+    for (Note w_note in s_list) {
+        s_list.clear();
+        break;
+    }
+}

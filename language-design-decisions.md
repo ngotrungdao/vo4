@@ -192,7 +192,7 @@ A null check never turns a weak pointer into a strong one or a permanently valid
 ### Construction (CD)
 
 * A class may declare one `constructor(...)` with no return type. Arguments follow regular parameter rules. Values use `v_` and pass by value. Managed objects use `w_` and pass as weak references.
-* Use `new ClassName(...)` to construct directly in an `s_` local or an `e_` field. Use `appendNew(...)` to construct an element directly in an embedded list. Classes without a constructor accept zero arguments and use their field type defaults.
+* Use `new ClassName(...)` to construct directly in an `s_` local or an `e_` field. Use `list.add(new ClassName(...))` to construct an element directly under the ownership of an embedded list. Existing strong and weak references cannot be added to embedded lists. Classes without a constructor accept zero arguments and use their field type defaults.
 * Inside the constructor, `this.` accesses fields through a restricted initialization reference. The compiler prohibits copying or storing that reference, converting it to a weak reference, passing it as an argument, or calling ordinary instance methods on it. In ordinary methods, the receiver is weak and uses `this?.`.
 * An embedded replacement becomes visible only after its constructor succeeds. If construction fails, the previous child remains installed and the runtime reclaims the unfinished object and its owned resources. If a weak destination expires during construction, the runtime discards the staged object.
 
@@ -295,7 +295,31 @@ Weak handles stay within their owning isolate. Across a potentially invalidating
 
 * Fixed Array and dynamic List; value elements inline, weak elements nonowning, embedded elements owned. `List<Person>` ambiguous and prohibited; use `List<weak Person>` or `List<embed Person>`. Embedded elements created directly in collection; no insert existing object/extract/transfer.
 
-The compiler supports `List<T>` for implemented primitives, nullable primitives, strings and structs. Values occupy a contiguous buffer. Strings follow the same value copy and cleanup rules as string variables. `List<weak T>` stores counted weak handles to existing objects. When a target is destroyed, its slot remains in place and reads as null. Indexed replacement, removal, `removeExpired()`, and list destruction release the stored handles. A weak control block is reclaimed after the last handle is released.
+The compiler supports `List<T>` for implemented primitives, nullable primitives, strings and structs. Values occupy a contiguous buffer. Strings follow the same value copy and cleanup rules as string variables. `List<weak T>` stores counted weak handles to existing objects. Logical destruction clears all registered list slots to null in place and releases their handles without allocating. Length, indices, and the structural version stay the same. The weak control block is reclaimed when the last handle is released. An ordinary `w_` copy still keeps its control block until that copy is released.
+
+Each live weak-list entry registers its list and index with the target's control block. This registration survives backing-buffer growth. Removal and `removeExpired()` update the indices of moved entries. Replacement, removal, and list destruction unregister live entries and release their handles. `removeExpired()` compacts null slots explicitly.
+
+`List<string>.join(separator)` copies list entries and separators into an independently owned string. The compiler tracks the result buffer before construction and revalidates weak receivers after evaluating the separator. Empty lists return an empty string.
+
+Value-list search uses the same equality code as `==`, including exact string equality, nullable presence checks, and fieldwise struct equality. The compiler evaluates the search value once and revalidates weak receivers before scanning. Scanning borrows each entry without allocating or copying its string buffer. The cleanup stack releases any temporary search value.
+
+Weak and embedded lists search by live target identity. A null or expired search value matches null slots in a weak list and finds no match in an embedded list. The scan borrows object addresses for immediate comparison, without allocating or retaining a weak handle per entry. Weak receivers are revalidated after argument evaluation, and temporary handles created while evaluating a receiver or argument follow ordinary cleanup.
+
+`lastIndexOf(value)` uses the same value equality, object identity, and nullable receiver rules as `indexOf(value)`. It scans from the final slot and stops at the first match encountered. Direction does not change temporary-value or weak-handle cleanup.
+
+`remove(value)` finds the first matching slot with the existing search rules and delegates to indexed removal. The runtime releases the matching slot's resources and shifts the remaining entries. The iteration guard runs before any mutation when a match is found. If no entry matches, the list and its structural version stay unchanged. Temporary arguments remain tracked until removal or failure completes.
+
+`removeAll(value)` uses the same search rules and returns the number removed. Value and weak lists compact in place, releasing each matched entry once and updating the registration indices of surviving weak entries. The first match checks the iteration guard and version limit before any mutation. Compaction allocates no storage and updates the structural version once if entries are removed. An embedded list removes at most one element by identity and destroys it through indexed removal.
+
+All list kinds expose `count()`, `isEmpty()`, and `clear()`. Counts report occupied slots, including null entries. The queries do not allocate or change list state. `clear()` checks for active iterators before making changes, releases elements according to their ownership mode, and frees the backing storage. For embedded lists it invalidates all child subtrees before reclaiming any of them. The list object and its observers remain valid after a successful clear.
+
+`capacity()` reports the backing buffer's slot count. `reserve(minCapacity)` allocates and copies only occupied slots before installing the new buffer and freeing the old one. It changes neither the structural version nor the ownership of any entry. Allocation failure leaves the original buffer, count, capacity and version intact. Weak slot registrations use list identity and index, which stay valid across buffer growth. For a weak or embedded receiver the compiler revalidates the list after evaluating the capacity argument.
+
+Value and weak-reference lists support `insertAt(index, value)`, with `count()` as the last valid insertion position. The staged value or weak handle stays tracked until the insertion commits. Failed storage growth leaves the existing contents, count, and structural version intact. Moving a weak entry updates its registration index so target destruction still clears the correct slot.
+
+Embedded lists use `insertAt(index, new T(...))` with the same bounds. The compiler stages the new subtree and transfers it to the list when insertion commits. It revalidates weak receivers and the insertion position after constructor arguments are evaluated and again before publishing the element. If the list expires or insertion fails, the staged subtree is reclaimed. Shifting existing elements preserves their identities and live weak references.
+
+`replaceAt` requires an existing index. Value and weak lists share the indexed-assignment cleanup path. Embedded lists stage `new T(...)` under the cleanup stack until commit, then take ownership and destroy the previous subtree. Abandoned or failed replacements reclaim the staged subtree. Changes to the list caused by constructor side effects still apply. Embedded replacement is prohibited during active iteration.
 
 * O(1) indexing, bounds checks, initialized defaults, weak null/embedded empty, inaccessible spare capacity. Explicit embedded creation/destruction; resize value/weak defaults. Invalid index throws even with null-aware access if collection is live.
 
@@ -306,6 +330,14 @@ The compiler supports `List<T>` for implemented primitives, nullable primitives,
 * Embedded replacement constructs new before destroying old; failure preserves old, no suspension or reentrant structural mutation of same collection.
 
 * Maps hash table with insertion order; value/weak/embed values. Immutable copied keys: integer/string/char/bool/enum/flags/eligible structs/distinct; no float/nullable/object keys or custom hash/equality V1. Missing null, containsKey, duplicate insert error, replace existing only, value/weak upsert, remove bool. Fail-fast structural iteration, expired weak entries remain. Key evaluated once, revalidate, missing compound throws. Open addressing and separate ordered entries proposed, randomized string hash, geometric growth, failure preserves state, stable embedded identities.
+
+The compiler's first map milestone implements value maps with `int64`, `bool`, `string`, and eligible struct keys. The runtime uses open addressing and separate insertion-ordered entry pointers. It hashes strings with an operating-system seed and checks key equality after a hash match. A rehash installs the new buffers only after allocation succeeds. A failed insertion leaves existing keys, values, and order intact, and staged buffers are reclaimed. Structural edits are rejected during active iteration, while updating an existing value is allowed.
+
+Weak-reference maps use `Map<K, weak T>`. Each live stored handle registers the value slot with the target's weak control block. Map entries have stable addresses across rehashing. Target destruction clears those slots and releases the map's handles immediately, preserving the keys and iteration order. Replacement, removal, and map destruction unregister live handles. `removeExpired()` removes null-valued keys explicitly and releases their key storage.
+
+Embedded maps use `Map<K, embed T>` with explicit `insert(key, new T(...))` and `replace(key, new T(...))`. The cleanup stack owns the staged subtree until the key and map are revalidated and installation succeeds. Duplicate insertion and replacement of a missing key fail before construction. A failing or abandoned construction releases the staged subtree and temporary key. Successful replacement keeps the key's position and destroys the previous subtree. Structural edits to the same map during construction are prohibited. Clearing invalidates all owned subtrees before reclaiming any of them.
+
+Map `for ... in` supports a key binding alone or a key and value binding together. Value maps copy both fields into iteration-scoped values. Weak and embedded maps copy the key and create a scoped weak observation of the value. The cleanup stack releases both bindings on every exit. The iterator holds only a weak handle to the map and revalidates it before each iteration. No key/value pair object is allocated.
 
 * Sets same key rules and insertion order, add bool, fail-fast. Set operations use caller-provided results and alias-safe temporary before commit.
 
@@ -1425,7 +1457,13 @@ Each table links to its source message, which contains the original discussion, 
 
 The compiler supports string concatenation with `+` and the `contains`, `startsWith`, `endsWith`, `trim`, `replaceAll`, `byteLength`, and `codePointCount` methods. The runtime builds string results in a buffer registered with the current cleanup scope before the first allocation. Queries can borrow plain local string values. Receivers and arguments that can expire or be changed during evaluation use the ordinary value-copy rules.
 
+String search also supports `containsAny`, `containsRune`, `indexOf`, `lastIndexOf`, and `count`. Positions are Unicode scalar offsets. Matches compare exact UTF-8 content. `compare` uses lexicographic UTF-8 byte order. Prefix and suffix trimming, scalar-set trimming, bounded replacement, and repetition return independently owned string values using the same cleanup rules.
+
+Case operations use pinned Unicode 16.0 data. Uppercase and lowercase use default full mappings, including the contextual lowercase mapping for Greek final sigma. `toTitle()` applies the full titlecase mapping per scalar. `equalFold()` streams full case-folded scalars from both operands using bounded stack storage. Case operations apply no Unicode normalization or locale-specific tailoring. Converted strings use the normal tracked result buffer.
+
 ### Message 222 — Finalized substring rules
+
+The compiler implements `string.slice(start, end)` with Unicode scalar offsets, inclusive start, and exclusive end. It validates both boundaries before copying the corresponding UTF-8 bytes into a tracked result buffer. Empty ranges return the empty string. Invalid bounds follow the runtime's automatic cleanup path.
 
 [Transcript message 222](Programming%20Memory%20Model.md#222-assistant)
 

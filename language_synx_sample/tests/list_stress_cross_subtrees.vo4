@@ -1,0 +1,46 @@
+class Record { string v_label; }
+
+class Group {
+    List<embed Record> e_records;
+    List<weak Record> e_watch;
+
+    constructor(bool v_watch_first) {
+        if (v_watch_first) {
+            this.e_watch = new List<weak Record>();
+            this.e_records = new List<embed Record>();
+        } else {
+            this.e_records = new List<embed Record>();
+            this.e_watch = new List<weak Record>();
+        }
+        this.e_records?.add(new Record());
+    }
+}
+
+void main() {
+    List<embed Group> s_groups = new List<embed Group>();
+    s_groups.add(new Group(true));
+    s_groups.add(new Group(false));
+    Group w_left = s_groups[0];
+    Group w_right = s_groups[1];
+    Record w_left_record = w_left?.e_records?.[0];
+    Record w_right_record = w_right?.e_records?.[0];
+    w_left_record?.v_label = "left:" + "owned";
+    w_right_record?.v_label = "right:" + "owned";
+
+    List<weak Record> w_left_watch = w_left?.e_watch;
+    List<weak Record> w_right_watch = w_right?.e_watch;
+    w_left_watch?.add(w_right_record);
+    w_right_watch?.add(w_left_record);
+    w_left_watch?.add(w_left_record);
+    w_right_watch?.add(w_right_record);
+    List<weak Record> s_external = new List<weak Record>();
+    s_external.add(w_left_record);
+    s_external.add(w_right_record);
+    print((w_left_watch?.[0]?.v_label ?? "") == "right:owned");
+    print((w_right_watch?.[0]?.v_label ?? "") == "left:owned");
+
+    s_groups.clear();
+    print(w_left == null && w_right == null && w_left_watch == null && w_right_watch == null);
+    print(w_left_record == null && w_right_record == null && s_external.count() == 2);
+    print(s_external.removeExpired() == 2 && s_external.isEmpty());
+}

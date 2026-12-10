@@ -10,7 +10,7 @@ class Group {
 void main() {
     Group s_group = new Group();
     s_group.e_items = new List<embed Item>();
-    s_group.e_items?.appendNew();
+    s_group.e_items?.add(new Item());
     for (Item w_item in s_group.e_items) {
         s_group.remove_first();
         break;

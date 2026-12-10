@@ -1,0 +1,4 @@
+void main() {
+    string v_text = "a" + "😀";
+    print(v_text.slice(3, 3));
+}

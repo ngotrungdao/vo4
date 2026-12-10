@@ -1,0 +1,30 @@
+string first_value(Map<string, string?> w_map) {
+    for (string v_key, string? v_value in w_map) {
+        if (v_value == null) { continue; }
+        return v_key + "=" + (v_value ?? "");
+    }
+    return "";
+}
+
+void main() {
+    Map<string, string?> s_map = new Map<string, string?>();
+    s_map.insert("skip:" + "key", null);
+    s_map.insert("dynamic:" + "key", "dynamic:" + "value");
+    s_map.insert("unused", "unused");
+    print(first_value(s_map) == "dynamic:key=dynamic:value");
+    print(s_map.remove("skip:key"));
+
+    int64 v_seen = 0;
+    for (string v_entry_key, string? v_entry_value in s_map) {
+        if (v_seen == 0) {
+            s_map[v_entry_key] = "replacement:" + "value";
+            print(v_entry_value == "dynamic:value");
+            v_seen = v_seen + 1;
+            continue;
+        }
+        print(v_entry_key == "unused" && v_entry_value == "unused");
+        break;
+    }
+    s_map.clear();
+    print(s_map.isEmpty());
+}

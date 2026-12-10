@@ -10,14 +10,14 @@ int64 must_skip() { return 1 : 0; }
 
 void main() {
     List<embed Node> s_nodes = new List<embed Node>();
-    s_nodes.appendNew();
+    s_nodes.add(new Node());
     Node w_first = s_nodes[0];
     w_first?.v_value = 41;
     w_first?.e_child = new Node();
     Node w_child = w_first?.e_child;
     int64 v_i = 1;
     while (v_i < 6) {
-        s_nodes.appendNew();
+        s_nodes.add(new Node());
         v_i = v_i + 1;
     }
     Node w_second = s_nodes[1];
@@ -30,7 +30,7 @@ void main() {
     Group s_group = new Group();
     s_group.e_nodes = new List<embed Node>();
     List<embed Node> w_list = s_group.e_nodes;
-    w_list?.appendNew();
+    w_list?.add(new Node());
     Node w_observer = w_list?.[0];
     w_list?.removeAt(clear_list(s_group));
     print(w_observer == null && w_list == null);
@@ -38,7 +38,7 @@ void main() {
     w_list?.removeAt(must_skip());
 
     s_group.e_nodes = new List<embed Node>();
-    s_group.e_nodes?.appendNew();
+    s_group.e_nodes?.add(new Node());
     Node w_revalidated = s_group.e_nodes?.[clear_list(s_group)];
     print(w_revalidated == null);
 }

@@ -1,0 +1,7 @@
+void main() {
+    string v_text = "Chào Bình 👋";
+    int64 v_start = v_text.indexOf("Bình");
+    int64 v_end = v_text.indexOf(" 👋");
+    print(v_text.slice(v_start, v_end));
+    print(v_text.slice(v_end + 1, v_text.codePointCount()));
+}

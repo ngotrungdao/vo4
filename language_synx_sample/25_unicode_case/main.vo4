@@ -1,0 +1,7 @@
+void main() {
+    print("ĐÀ NẴNG".toLower());
+    print("Bình".toUpper());
+    print("ǳ".toTitle());
+    print("Straße".equalFold("STRASSE"));
+    print("Bình".compare("Bình"));
+}

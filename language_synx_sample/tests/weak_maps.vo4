@@ -1,0 +1,55 @@
+class Note { string v_label; }
+class Special extends Note {}
+class Box { Note e_note; Map<string, weak Note> e_lookup; }
+
+void main() {
+    Map<string, weak Note> s_notes = new Map<string, weak Note>();
+    List<weak Note> s_list = new List<weak Note>();
+    Note w_saved;
+    Special s_live = new Special();
+    s_live.v_label = "live";
+    s_notes.insert("empty", null);
+    {
+        Note s_note = new Note();
+        s_note.v_label = "owned:" + "note";
+        s_notes.insert("dynamic:" + "key", s_note);
+        s_notes.insert("second", s_note);
+        s_list.add(s_note);
+        w_saved = s_notes["dynamic:key"];
+        s_notes["second"] = s_notes["second"];
+        s_notes["live"] = s_live;
+        s_notes["extra"] = s_live;
+        print((s_notes["dynamic:key"]?.v_label ?? "") == "owned:note" && w_saved != null);
+    }
+    print(w_saved == null && s_list[0] == null);
+    print(s_notes["dynamic:key"] == null && s_notes.containsKey("dynamic:key"));
+    print(s_notes.count() == 5 && s_notes.removeExpired() == 3);
+    string v_order = "";
+    for (string v_key in s_notes) {
+        v_order = v_order + "|" + v_key;
+    }
+    print(v_order == "|live|extra" && (s_notes["live"]?.v_label ?? "") == "live");
+    s_notes["live"] = w_saved;
+    print(s_notes["live"] == null && s_notes.containsKey("live"));
+    print(s_notes.remove("live") && s_notes.count() == 1 && (s_notes["extra"]?.v_label ?? "") == "live");
+
+    Box s_box = new Box();
+    s_box.e_note = new Note();
+    s_box.e_lookup = new Map<string, weak Note>();
+    s_box.e_lookup?.insert("child", s_box.e_note);
+    Map<string, weak Note> w_lookup = s_box.e_lookup;
+    w_lookup?.insert("next", s_live);
+    int64 v_visited = 0;
+    for (string v_lookup_key in w_lookup) {
+        if (v_lookup_key == "child") {
+            s_box.e_note = null;
+            print(w_lookup?.["child"] == null && (w_lookup?.containsKey("child") ?? false));
+        }
+        v_visited = v_visited + 1;
+    }
+    print(v_visited == 2 && (w_lookup?.removeExpired() ?? 0) == 1);
+    w_lookup?.clear();
+    print((w_lookup?.isEmpty() ?? false) && s_live.v_label == "live");
+    s_box.e_lookup = null;
+    print(w_lookup?.removeExpired() == null && w_lookup?.["child"] == null);
+}

@@ -1,0 +1,12 @@
+void clear_list(List<string> w_list) {
+    w_list?.clear();
+}
+
+void main() {
+    List<string> s_list = new List<string>();
+    s_list.add("allocated:" + "value");
+    for (string v_entry in s_list) {
+        clear_list(s_list);
+        break;
+    }
+}

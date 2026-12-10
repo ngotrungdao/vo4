@@ -1,0 +1,42 @@
+class Child { string v_label; }
+class Item {
+    Child e_child;
+    constructor(string v_name) {
+        this.e_child = new Child();
+        this.e_child?.v_label = v_name + ":child";
+    }
+}
+class Box { Map<string, embed Item> e_items; }
+
+string find_child(Map<string, embed Item> w_items) {
+    for (string v_key, Item w_item in w_items) {
+        if (v_key == "skip:key") { continue; }
+        return w_item?.e_child?.v_label ?? "";
+    }
+    return "";
+}
+
+void main() {
+    Box s_box = new Box();
+    s_box.e_items = new Map<string, embed Item>();
+    s_box.e_items?.insert("skip:" + "key", new Item("skip"));
+    s_box.e_items?.insert("take:" + "key", new Item("take"));
+    Map<string, embed Item> w_items = s_box.e_items;
+    print(find_child(w_items) == "take:child");
+
+    Child w_saved;
+    for (string v_name, Item w_item in w_items) {
+        w_saved = w_item?.e_child;
+        print(v_name == "skip:key" && w_saved != null);
+        break;
+    }
+    print((w_items?.remove("skip:key") ?? false) && w_saved == null);
+    int64 v_visits = 0;
+    for (string v_deleted, Item w_deleted in w_items) {
+        s_box.e_items = null;
+        print(v_deleted == "take:key" && w_deleted == null);
+        v_visits = v_visits + 1;
+        continue;
+    }
+    print(v_visits == 1 && w_items == null);
+}

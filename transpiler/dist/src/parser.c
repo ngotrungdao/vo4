@@ -21,7 +21,7 @@ static Token parse_name(Parser *p, int primitive) {
         equal(name, "null") || equal(name, "if") || equal(name, "else") ||
         equal(name, "while") || equal(name, "for") || equal(name, "in") ||
         equal(name, "break") || equal(name, "continue") ||
-        equal(name, "class") || equal(name, "new") || equal(name, "List") ||
+        equal(name, "class") || equal(name, "new") || equal(name, "List") || equal(name, "Map") ||
         equal(name, "this") || equal(name, "constructor") || equal(name, "extends") ||
         equal(name, "super") || equal(name, "protected") || equal(name, "virtual") ||
         equal(name, "override") || equal(name, "abstract") || equal(name, "interface") ||
@@ -72,6 +72,28 @@ static Type parse_type(Parser *p) {
 
 static Token parse_object_type(Parser *p, int *list_type) {
     *list_type = LIST_NONE;
+    Token declaration = p->token;
+    if (take(p, "Map")) {
+        require(p, "<");
+        Type key = parse_type(p);
+        require(p, ",");
+        Token referent = {0};
+        Type value;
+        if (take(p, "weak")) {
+            referent = parse_named_type(p);
+            value = WEAK;
+        } else if (take(p, "embed")) {
+            referent = parse_named_type(p);
+            value = EMBEDDED;
+        } else {
+            value = parse_type(p);
+        }
+        require(p, ">");
+        if (value == VOID)
+            fail("map values cannot have type void");
+        *list_type = intern_map_type(declaration, key, value, referent);
+        return declaration;
+    }
     if (!take(p, "List"))
         return parse_named_type(p);
     require(p, "<");
@@ -224,7 +246,7 @@ static int starts_owner(Parser *p) {
     Parser lookahead = *p;
     if (p->token.kind != NAME)
         return 0;
-    if (equal(p->token.text, "List"))
+    if (equal(p->token.text, "List") || equal(p->token.text, "Map"))
         return 1;
     advance(&lookahead);
     if (take(&lookahead, ".")) {
@@ -312,6 +334,26 @@ static void parse_control(Parser *p, Statement *node, int depth) {
     }
 }
 
+static void parse_iteration_binding(Parser *p, Token *name, Type *type, Token *class_name) {
+    Type item_type = type_of(p->token.text);
+    Token type_name = p->token;
+    if (item_type)
+        advance(p);
+    else
+        type_name = parse_named_type(p);
+    int optional = take(p, "?");
+    *name = parse_name(p, 0);
+    if (has_prefix(name->text, 'v')) {
+        *type = item_type ? item_type : intern_struct(type_name)->type;
+        if (optional && !(*type = nullable_type(*type)))
+            fail("only supported primitive and string types can be marked nullable");
+    } else {
+        if (item_type || optional || !has_prefix(name->text, 'w'))
+            fail("for-in element requires a matching v_ or w_ binding");
+        *class_name = type_name;
+    }
+}
+
 static Statement *parse_block(Parser *p, int depth) {
     Statement *body = NULL;
     Statement **statement = &body;
@@ -329,23 +371,10 @@ static Statement *parse_block(Parser *p, int depth) {
         } else if (take(p, "for")) {
             node->kind = FOR_IN;
             require(p, "(");
-            Type item_type = type_of(p->token.text);
-            Token type_name = p->token;
-            if (item_type)
-                advance(p);
-            else
-                type_name = parse_named_type(p);
-            int optional = take(p, "?");
-            node->token = parse_name(p, 0);
-            if (has_prefix(node->token.text, 'v')) {
-                node->type = item_type ? item_type : intern_struct(type_name)->type;
-                if (optional && !(node->type = nullable_type(node->type)))
-                    fail("only supported primitive and string types can be marked nullable");
-            } else {
-                if (item_type || optional || !has_prefix(node->token.text, 'w'))
-                    fail("for-in element requires a matching v_ or w_ binding");
-                node->class_name = type_name;
-            }
+            parse_iteration_binding(p, &node->token, &node->type, &node->class_name);
+            if (take(p, ","))
+                parse_iteration_binding(p, &node->iteration_value, &node->iteration_type,
+                                        &node->iteration_class);
             require(p, "in");
             node->value = parse_expression(p, 1, 0);
             require(p, ")");

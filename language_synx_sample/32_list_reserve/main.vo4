@@ -1,0 +1,11 @@
+void main() {
+    List<string> s_names = new List<string>();
+    s_names.reserve(16);
+    print(s_names.capacity());
+    print(s_names.count());
+    s_names.add("Bình");
+    s_names.add("An");
+    print(s_names.join(", "));
+    s_names.clear();
+    print(s_names.capacity());
+}

@@ -1,0 +1,4 @@
+void main() {
+    string v_dynamic = "repeat" + " me";
+    print(v_dynamic.repeat(-1));
+}

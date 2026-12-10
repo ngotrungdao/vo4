@@ -8,8 +8,8 @@ class Entry {
 
 void main() {
     List<embed Entry> s_entries = new List<embed Entry>();
-    s_entries.appendNew(10);
-    s_entries.appendNew(20);
+    s_entries.add(new Entry(10));
+    s_entries.add(new Entry(20));
 
     for (Entry w_entry in s_entries) {
         print(w_entry?.v_number ?? 0);

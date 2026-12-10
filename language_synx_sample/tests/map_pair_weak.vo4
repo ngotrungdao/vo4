@@ -1,0 +1,35 @@
+class Note { int64 v_id; }
+class Observer { Note w_note; }
+
+int64 save_first(Map<string, weak Note> w_notes, Observer w_saved) {
+    for (string v_key, Note w_value in w_notes) {
+        if (w_value == null) { continue; }
+        w_saved?.w_note = w_value;
+        return w_value?.v_id ?? 0;
+    }
+    return -1;
+}
+
+void main() {
+    Map<string, weak Note> s_notes = new Map<string, weak Note>();
+    Observer s_saved = new Observer();
+    s_notes.insert("null:" + "key", null);
+    {
+        Note s_note = new Note();
+        s_note.v_id = 22;
+        s_notes.insert("live:" + "key", s_note);
+        print(save_first(s_notes, s_saved) == 22);
+        for (string v_name, Note w_snapshot in s_notes) {
+            if (w_snapshot == null) { continue; }
+            s_notes[v_name] = null;
+            print((w_snapshot?.v_id ?? 0) == 22 && s_notes[v_name] == null);
+            break;
+        }
+        s_notes["live:key"] = s_note;
+    }
+    print(s_saved.w_note == null && s_notes.containsKey("live:key"));
+    for (string v_expired_key, Note w_expired in s_notes) {
+        print(w_expired == null);
+    }
+    print(s_notes.removeExpired() == 2);
+}

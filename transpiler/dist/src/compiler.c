@@ -177,6 +177,7 @@ int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destinati
     functions = NULL;
     classes = NULL;
     structs = NULL;
+    map_types = NULL;
     modules = NULL;
     units = NULL;
     entry_module = NULL;

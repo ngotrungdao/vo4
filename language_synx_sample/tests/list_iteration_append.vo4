@@ -4,8 +4,8 @@ class Item {
 
 void main() {
     List<embed Item> s_items = new List<embed Item>();
-    s_items.appendNew(1);
+    s_items.add(new Item(1));
     for (Item w_item in s_items) {
-        s_items.appendNew(2);
+        s_items.add(new Item(2));
     }
 }

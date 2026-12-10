@@ -25,6 +25,6 @@ void main() {
     print(s_nhà.e_chó?.mô_tả());
 
     List<embed ConChó> s_đàn = new List<embed ConChó>();
-    s_đàn.appendNew("Đốm", 1);
+    s_đàn.add(new ConChó("Đốm", 1));
     print(s_đàn[0]?.mô_tả());
 }

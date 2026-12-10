@@ -1,0 +1,9 @@
+class Item {}
+
+void main() {
+    Map<string, weak Item> s_items = new Map<string, weak Item>();
+    s_items.insert("owned:" + "key", null);
+    for (string v_key in s_items) {
+        s_items.removeExpired();
+    }
+}

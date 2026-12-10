@@ -1,0 +1,17 @@
+class Note {}
+
+void main() {
+    List<weak Note> s_weak = new List<weak Note>();
+    {
+        Note s_note = new Note();
+        s_weak.add(s_note);
+        print(s_weak.indexOf(s_note));
+    }
+    print(s_weak.contains(null));
+
+    List<embed Note> s_owned = new List<embed Note>();
+    s_owned.add(new Note());
+    s_owned.add(new Note());
+    print(s_owned.indexOf(s_owned[1]));
+    print(s_owned.contains(null));
+}

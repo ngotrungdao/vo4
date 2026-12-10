@@ -1,0 +1,9 @@
+class Item {}
+
+void main() {
+    List<embed Item> s_items = new List<embed Item>();
+    s_items.add(new Item());
+    for (Item w_item in s_items) {
+        s_items.removeAll(w_item);
+    }
+}

@@ -1,0 +1,12 @@
+void insert(List<string> w_items) {
+    w_items?.insertAt(0, "allocated:" + "value");
+}
+
+void main() {
+    List<string> s_items = new List<string>();
+    s_items.add("old");
+    for (string v_item in s_items) {
+        insert(s_items);
+        break;
+    }
+}

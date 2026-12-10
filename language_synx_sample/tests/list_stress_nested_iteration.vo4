@@ -1,0 +1,31 @@
+void main() {
+    List<string> s_labels = new List<string>();
+    s_labels.add("original:" + "one");
+    s_labels.add("original:" + "two");
+    List<string> w_alias = s_labels;
+    int64 v_outer = 0;
+    int64 v_inner = 0;
+    for (string v_snapshot in s_labels) {
+        v_outer = v_outer + 1;
+        for (string v_seen in w_alias) {
+            v_inner = v_inner + 1;
+            if (v_inner == 1) {
+                w_alias?.reserve(53);
+                w_alias?.replaceAt(0, "updated:" + "one");
+                print(v_snapshot == "original:one" && v_seen == "original:one");
+                continue;
+            }
+            break;
+        }
+        if (v_outer == 1) {
+            print((w_alias?.removeAll("missing") ?? -1) == 0);
+            continue;
+        }
+        break;
+    }
+    print(v_outer == 2 && v_inner == 3 && s_labels.capacity() == 53);
+    s_labels.insertAt(1, "final:" + "label");
+    print(s_labels.join("|") == "updated:one|final:label|original:two");
+    s_labels.clear();
+    print((w_alias?.count() ?? -1) == 0 && (w_alias?.capacity() ?? -1) == 0);
+}

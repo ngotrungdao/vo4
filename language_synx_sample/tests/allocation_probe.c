@@ -88,6 +88,9 @@ static void check_cleanup(void) {
 #ifdef EMBEDDED_PROBE
 #include "embedded_probe.h"
 #endif
+#ifdef MAP_PROBE
+#include "map_probe.h"
+#endif
 #ifdef COMPILER_PROBE
 #include "compiler_cleanup_probe.h"
 #endif
@@ -99,6 +102,8 @@ int main(int argc, char **argv) {
         return 99;
 #ifdef EMBEDDED_PROBE
     return probe_embedded_list();
+#elif defined(MAP_PROBE)
+    return probe_value_map();
 #elif defined(COMPILER_PROBE)
     return probe_compiler(argc, argv);
 #else

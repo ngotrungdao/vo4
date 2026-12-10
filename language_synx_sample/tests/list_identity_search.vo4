@@ -1,0 +1,53 @@
+class Note { int64 v_number; }
+class Special extends Note {}
+class Box { List<weak Note> e_notes; }
+
+int64 expire(Box w_box) {
+    w_box?.e_notes = null;
+    return 0;
+}
+
+void main() {
+    List<weak Note> s_observers = new List<weak Note>();
+    Note w_expired;
+    Note s_other = new Note();
+    s_other.v_number = 7;
+    Special s_child = new Special();
+    s_child.v_number = 7;
+    print(s_observers.indexOf(null) == -1 && s_observers.contains(s_child) == false);
+    {
+        Note s_target = new Note();
+        s_target.v_number = 7;
+        w_expired = s_target;
+        s_observers.add(s_child);
+        s_observers.add(s_target);
+        s_observers.add(s_target);
+        s_observers.add(null);
+        s_observers.reserve(32);
+        print(s_observers.indexOf(s_target) == 1 && s_observers.contains(s_target));
+        print(s_observers.indexOf(s_other) == -1 && s_observers.indexOf(s_child) == 0);
+        print(s_observers.indexOf(null) == 3);
+    }
+    print(w_expired == null && s_observers.indexOf(w_expired) == 1);
+    print(s_observers.contains(null) && s_observers.indexOf(null) == 1);
+    print(s_observers.removeExpired() == 3 && s_observers.contains(w_expired) == false);
+
+    List<embed Note> s_owned = new List<embed Note>();
+    s_owned.add(new Note());
+    s_owned.add(new Note());
+    Note w_second = s_owned[1];
+    print(s_owned.indexOf(s_owned[0]) == 0 && s_owned.contains(w_second));
+    print(s_owned.indexOf(null) == -1 && s_owned.contains(w_expired) == false);
+    s_owned.insertAt(0, new Note());
+    s_owned.reserve(24);
+    print(s_owned.indexOf(w_second) == 2);
+    s_owned.replaceAt(2, new Note());
+    print(w_second == null && s_owned.indexOf(w_second) == -1);
+
+    Box s_box = new Box();
+    print(s_box.e_notes?.contains(s_child) == null);
+    s_box.e_notes = new List<weak Note>();
+    List<weak Note> w_list = s_box.e_notes;
+    print((w_list?.indexOf(s_child) ?? -2) == -1);
+    print(w_list?.indexOf(s_owned[expire(s_box)]) == null && w_list == null);
+}

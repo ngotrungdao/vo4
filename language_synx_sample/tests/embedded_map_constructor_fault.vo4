@@ -1,0 +1,21 @@
+class Child { string v_label; }
+
+class Item {
+    Child e_child;
+
+    constructor(bool v_fail, Map<string, weak Child> w_observers) {
+        this.e_child = new Child();
+        this.e_child?.v_label = "owned:" + "buffer";
+        w_observers?.insert("staged:" + "child", this.e_child);
+        if (v_fail) {
+            int64 v_error = 1 : 0;
+        }
+    }
+}
+
+void main() {
+    Map<string, weak Child> s_observers = new Map<string, weak Child>();
+    Map<string, embed Item> s_items = new Map<string, embed Item>();
+    s_items.insert("key", new Item(false, null));
+    s_items.replace("k" + "ey", new Item(true, s_observers));
+}

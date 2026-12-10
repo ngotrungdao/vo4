@@ -33,6 +33,6 @@ void main() {
     print(s_village.e_house == null);
 
     List<embed Dog> s_dogs = new List<embed Dog>();
-    s_dogs.appendNew("list", 1, null);
+    s_dogs.add(new Dog("list", 1, null));
     print(s_dogs[0]?.e_child?.v_name);
 }

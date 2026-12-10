@@ -19,12 +19,12 @@ void main() {
     for (Item w_empty in s_group.e_items) {
         print("unexpected empty iteration");
     }
-    s_group.e_items?.appendNew();
-    s_group.e_items?.appendNew();
+    s_group.e_items?.add(new Item());
+    s_group.e_items?.add(new Item());
     s_group.e_items?.[0]?.v_value = 5;
     s_group.e_items?.[1]?.v_value = 7;
     print(first(s_group));
-    s_group.e_items?.appendNew();
+    s_group.e_items?.add(new Item());
     s_group.e_items?.[2]?.v_value = 9;
 
     List<embed Item> w_items = s_group.e_items;
@@ -47,8 +47,8 @@ void main() {
     for (Item w_expiring in s_group.e_items) {
         print(w_expiring?.v_value);
         s_group.e_items = new List<embed Item>();
-        s_group.e_items?.appendNew();
+        s_group.e_items?.add(new Item());
         print(w_expiring == null);
     }
-    s_group.e_items?.appendNew();
+    s_group.e_items?.add(new Item());
 }

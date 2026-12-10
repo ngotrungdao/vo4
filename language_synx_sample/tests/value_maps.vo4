@@ -1,0 +1,62 @@
+struct Point { int64 v_x; bool v_mark; }
+class Box { Map<string, string?> e_names; }
+
+string clear_map(Box w_box) {
+    w_box?.e_names = null;
+    return "discarded:" + "value";
+}
+
+string replace_removed(Map<string, string?> w_names) {
+    w_names?.remove("reinsert");
+    return "new:" + "value";
+}
+
+void main() {
+    Map<string, string?> s_names = new Map<string, string?>();
+    print(s_names["missing"] == null && s_names.isEmpty());
+    string v_key = "dynamic:" + "key";
+    s_names.insert(v_key, "first:" + "value");
+    s_names.insert("null", null);
+    s_names["another"] = "second:" + "value";
+    v_key = "reassigned";
+    print(s_names.containsKey("dynamic:key") && s_names.containsKey("null"));
+    print(s_names["null"] == null && s_names.count() == 3);
+    string v_saved = s_names["dynamic:key"] ?? "";
+    s_names["dynamic:key"] = "third:" + "value";
+    print(v_saved == "first:value" && s_names["dynamic:key"] == "third:value");
+    s_names.remove("null");
+    s_names["null"] = null;
+    string v_order = "";
+    for (string v_name in s_names) {
+        v_order = v_order + "|" + v_name;
+        s_names[v_name] = s_names[v_name];
+    }
+    print(v_order == "|dynamic:key|another|null");
+    print(s_names.remove("missing") == false && s_names.remove("another"));
+    s_names["reinsert"] = "initial";
+    s_names["reinsert"] = replace_removed(s_names);
+    print(s_names["reinsert"] == "new:value" && s_names.count() == 3);
+    s_names.clear();
+    print(s_names.isEmpty() && v_saved == "first:value");
+
+    Map<Point, int64> s_points = new Map<Point, int64>();
+    Point v_key_point = Point(7, true);
+    s_points[v_key_point] = 14;
+    v_key_point.v_x = 9;
+    s_points[v_key_point] = 18;
+    print((s_points[Point(7, true)] ?? 0) == 14 && (s_points[Point(9, true)] ?? 0) == 18);
+    print(s_points[v_key_point] == 18 && s_points[Point(7, false)] == null);
+
+    Map<bool, Point> s_positions = new Map<bool, Point>();
+    s_positions[true] = Point(5, true);
+    Point v_position = s_positions[true] ?? Point(0, false);
+    print(v_position == Point(5, true) && s_positions[false] == null);
+
+    Box s_box = new Box();
+    print(s_box.e_names?.containsKey("key") == null);
+    s_box.e_names = new Map<string, string?>();
+    Map<string, string?> w_names = s_box.e_names;
+    w_names?.["key"] = "old:" + "value";
+    w_names?.["key"] = clear_map(s_box);
+    print(w_names == null && w_names?.["key"] == null);
+}

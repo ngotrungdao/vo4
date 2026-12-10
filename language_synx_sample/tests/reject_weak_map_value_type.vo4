@@ -1,0 +1,8 @@
+class Note {}
+class Other {}
+
+void main() {
+    Map<int64, weak Note> s_notes = new Map<int64, weak Note>();
+    Other s_other = new Other();
+    s_notes[1] = s_other;
+}

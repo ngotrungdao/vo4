@@ -1,0 +1,21 @@
+string middle() {
+    string v_source = "a" + "é中😀" + "z";
+    return v_source.slice(1, 4);
+}
+
+void main() {
+    string v_slice = middle();
+    print(v_slice == "é中😀");
+    print(v_slice.byteLength() == 9 && v_slice.codePointCount() == 3);
+    print(v_slice.slice(0, 3) == v_slice);
+    print(v_slice.slice(0, 0) == "" && v_slice.slice(3, 3) == "");
+    print("".slice(0, 0) == "");
+    print("á".slice(1, 2) == "́");
+
+    string v_text = "á😀" + "Bình";
+    int64 v_start = v_text.indexOf("Bình");
+    v_text = v_text.slice(v_start, v_text.codePointCount());
+    print(v_text == "Bình");
+    v_text = v_text.slice(1, 3);
+    print(v_text == "ìn");
+}

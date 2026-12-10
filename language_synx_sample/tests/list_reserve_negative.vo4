@@ -1,0 +1,5 @@
+void main() {
+    List<string> s_words = new List<string>();
+    s_words.add("owned:" + "value");
+    s_words.reserve(-1);
+}

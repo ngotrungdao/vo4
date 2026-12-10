@@ -1,0 +1,6 @@
+void main() {
+    string v_text = "Straße";
+    print(v_text.equalFold("STRASSE"));
+    print(v_text.equalFold("STRAS") == false);
+    print(v_text.compare("Straße") == 0);
+}

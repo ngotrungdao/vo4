@@ -1,0 +1,16 @@
+class Item {
+    string v_name;
+
+    constructor(string v_name) {
+        this.v_name = v_name;
+    }
+}
+
+void main() {
+    List<embed Item> s_items = new List<embed Item>();
+    s_items.add(new Item("Bình"));
+    Item w_old = s_items[0];
+    s_items.replaceAt(0, new Item("An"));
+    print(w_old == null);
+    print(s_items[0]?.v_name ?? "");
+}

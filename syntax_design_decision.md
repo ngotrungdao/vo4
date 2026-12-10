@@ -240,6 +240,12 @@ void main() {
 
 Lists start empty. Create them with `new List<...>()` in an `s_` local or an `e_` field. A `w_` reference can observe an existing list.
 
+All lists support `count()`, `isEmpty()`, and `clear()`. The first two return `int64` and `bool`, respectively. `count()` includes null weak-list slots and null value entries. Use `?.` on weak and embedded lists. An absent receiver yields null for both queries and skips `clear()`.
+
+`clear()` keeps the list alive and releases its backing storage. It releases owned value buffers, drops weak handles, or destroys embedded elements and their subtrees, according to the element type. The empty list can be used again immediately. Clearing a list during iteration raises a runtime error before removing any entries.
+
+All list types support `capacity()` and `reserve(minCapacity)`. Capacity is the number of slots available before the next growth and is returned as `int64`. Lists start with zero capacity. `reserve` takes a nonnegative `int64`, grows the buffer if needed, and never shrinks it. Reserved slots do not affect `count()` and cannot be indexed. Reserving capacity leaves indices, weak handles, and active iterators valid. A failed allocation preserves the original buffer. Through `?.`, an absent list yields null for `capacity()` and skips `reserve()`.
+
 | Element type | Example | Element behavior |
 | --- | --- | --- |
 | Value | `List<int64>`, `List<string?>`, `List<Point>` | Stores a copy of each value. Reads also copy the value. |
@@ -248,7 +254,23 @@ Lists start empty. Create them with `new List<...>()` in an `s_` local or an `e_
 
 For value and weak-reference lists, use `add(value)` to append, `list[i]` to read, `list[i] = value;` to replace, and `removeAt(i)` to remove. Indices are zero-based and invalid indices on a live list raise a runtime error. Weak and embedded list references use `?.` for methods and `?.[i]` for reads and assignments. If the list is absent or expires before access, operations are skipped and reads yield null.
 
-An expired weak entry reads as null and keeps its index. Use `removeExpired()` on a weak-reference list to remove null and expired entries, release their handles, and return the number removed. Replacement, removal, and list destruction also release stored handles. An object's destruction does not remove entries from any list.
+`insertAt(index, value)` shifts later entries one position to the right. For an embedded list, use `insertAt(index, new T(...))` to construct a child under the list's ownership, just as with `add(new T(...))`. Valid positions range from zero through `count()`, inclusive. The runtime checks the index before evaluating the element and rechecks the receiver and index before insertion. Insertion during active iteration raises a runtime error.
+
+`replaceAt(index, value)` replaces the entry at an existing index and keeps the count and indices unchanged. For value and weak lists, it follows indexed assignment rules and is allowed during iteration. Embedded lists use `replaceAt(index, new T(...))`. The old subtree is destroyed at commit, after the replacement has been constructed and the receiver and index have been rechecked. Embedded replacement during active iteration raises a runtime error.
+
+`List<string>.join(separator)` returns a new string with the separator inserted between consecutive entries. An empty list produces an empty string. Empty entries still take part, and an empty separator concatenates the entries directly. Use `?.join(separator)` on a weak or embedded list. The result is null if the receiver is absent or expires while the separator is evaluated.
+
+Value lists support `contains(value)` and `indexOf(value)` using the element type's `==` rules. `contains` returns `bool`; `indexOf` returns the first zero-based matching slot as `int64`, or `-1` if there is no match. Nullable elements compare equal to null only when absent. A call through `?.` returns null if the list is absent or expires while evaluating the search value.
+
+Weak and embedded lists support the same methods with a compatible object reference or `null`. A live reference matches by object identity. An expired reference behaves like `null` and matches the first null slot in a weak list. Embedded lists have no null slots, so a null or expired search value yields `false` or `-1`.
+
+`lastIndexOf(value)` works on all list types and uses the same rules as `indexOf(value)`, scanning from the end. It returns the last matching zero-based index or `-1`. For a weak list, null or an expired reference searches for the last null slot. Through `?.`, an absent or expired list returns null.
+
+All list types support `remove(value)`. It applies the same matching rules as `indexOf`, removes only the first match, and returns `true` on removal or `false` when no entry matches. It uses the same cleanup as `removeAt`: release the value's resources or weak handle, or destroy the embedded subtree. An actual removal during iteration raises a runtime error. A search that finds no match leaves iteration active. Through `?.`, an absent or expired list returns null.
+
+`removeAll(value)` uses the same rules as `remove(value)` and returns the number of entries removed as `int64`. It preserves the relative order of surviving entries and retains the list's capacity. On a weak list, a null or expired search value removes all null slots. On an embedded list, a live object can match at most one entry. An absent or expired receiver accessed through `?.` returns null.
+
+When a target is destroyed, every weak-list entry that refers to it becomes null in place and releases its stored handle immediately. The list keeps its length and indices, and active iteration continues. Use `removeExpired()` to compact the list by removing null slots and return the number removed. Replacing or removing a live entry, or destroying the list, releases its stored handle.
 
 ### Embedded elements
 
@@ -257,7 +279,7 @@ An expired weak entry reads as null and keeps its index. Use `removeExpired()` o
 | Operation | Example | Ownership behavior |
 | --- | --- | --- |
 | Declare an embedded list field | `List<embed Nút> e_các_nút;` | The containing object owns the list, and the list owns its elements. |
-| Append a child to a live list | `s_danh_sách.appendNew();` or `w_danh_sách?.appendNew();` | Creates a default-initialized element directly in the list. |
+| Append a child to a live list | `s_danh_sách.add(new Nút());` or `w_danh_sách?.add(new Nút());` | Creates an element directly under the list's ownership. The constructor must match the declared element class. |
 | Observe an element | `Nút w_nút = s_danh_sách[v_chỉ_số];` or `Nút w_nút = w_danh_sách?.[v_chỉ_số];` | Supplies a weak reference to the element. |
 | Remove an element | `w_danh_sách?.removeAt(v_chỉ_số);` | Destroys the element and its subtree, invalidating their weak references. |
 
@@ -279,6 +301,30 @@ Each reference iteration creates a scoped weak binding. Expired weak entries are
 
 Appending or removing elements in an actively iterated list raises a runtime error, including when a method or another weak reference attempts the change. Updating an object's fields and replacing a value or weak entry at an existing index are allowed. Nested loops may read the same list. Structural changes can resume once every loop over that list has exited.
 
+## Maps
+
+`Map<K, V>` stores unique keys and value entries. Use `Map<K, weak T>` to store weak references to managed objects, and `Map<K, embed T>` to own objects. Create a map with `new Map<...>()` in an `s_` local or an `e_` field. A `w_` reference can observe it. Supported key types are `int64`, `bool`, `string`, and structs made recursively from eligible key fields. Value maps support nullable values and structs.
+
+| Operation | Behavior |
+| --- | --- |
+| `map[key]` | Reads a value copy or a weak reference and yields null for a missing key. |
+| `map[key] = value;` | Inserts or updates a value or weak entry. The final lookup uses the evaluated key after evaluating the value. |
+| `map.insert(key, value)` | Inserts a new key. A duplicate key raises a runtime error. |
+| `map.containsKey(key)` | Checks whether the key exists, including when its value is null. |
+| `map.remove(key)` | Removes an entry, releases its key and value, and returns whether it was found. |
+| `map.count()`, `map.isEmpty()`, `map.clear()` | Read the entry count, test for emptiness, or release all entries and internal buffers. |
+| `map.removeExpired()` | For a weak map, removes entries that have null values and returns the number removed. |
+| `for (K v_key in map)` | Iterates over copies of the keys in insertion order. Updating an existing value preserves its position. |
+| `for (K v_key, V v_value in map)` | Iterates over key and value copies in insertion order. Use `T w_value` as the second binding for weak and embedded maps. |
+
+Use `?.[key]` and `?.method(...)` with weak or embedded map references. The runtime rechecks the map after evaluating arguments. An absent or expired receiver skips the operation and yields null when it would otherwise return a value. Inserting a new key, removing an existing key, or clearing a map during active iteration raises a runtime error.
+
+A weak map accepts existing compatible object references or null. When a target dies, the map releases its stored handle immediately and sets the value to null. The key stays in its original position and `containsKey(key)` stays true. Expiration leaves active iterators valid. `removeExpired()` changes the key set and is forbidden during iteration when it would remove any entries.
+
+Embedded maps use `insert(key, new T(...))` for a new key and `replace(key, new T(...))` for an existing key. Indexed access observes the owned object and yields null for a missing key. Replacement destroys the old subtree only after the new one is ready to commit. Removing a key or clearing the map destroys its owned objects. The runtime rejects structural edits through an alias while an element constructor is running.
+
+Key/value iteration binds both values from the current entry before executing the body. Key and value copies are independent of subsequent entry updates. A weak value binding observes the object from that iteration and yields null for an expired target. A weak iterator does not keep the map or its elements alive. Scope exit, `continue`, `break`, `return`, and runtime failure release the loop's copies and temporary weak handles.
+
 ## String values
 
 `string` is an immutable UTF-8 value. Use `v_` for string bindings. A typed string variable or field starts as an empty string when it has no initializer. Double-quoted literals and backtick templates can initialize strings, pass into functions, and return from functions. Equality uses exact UTF-8 contents.
@@ -293,8 +339,24 @@ Assignment evaluates and prepares the new string before releasing the previous b
 | `s.replaceAll(old, replacement)` | Replaces non-overlapping matches from left to right. An empty search inserts the replacement at each code-point boundary, including both ends. |
 | `s.byteLength()` | Returns the byte count as `int64`. |
 | `s.codePointCount()` | Returns the Unicode scalar count as `int64`. Combining marks count separately. |
+| `s.containsAny(chars)`, `s.containsRune(codePoint)` | Test for any Unicode scalar in `chars` or a single scalar supplied as `int64`. Invalid scalar numbers return false. |
+| `s.indexOf(part)`, `s.lastIndexOf(part)` | Return a zero-based Unicode scalar offset or `-1` if absent. For an empty search, they return zero and the scalar count, respectively. |
+| `s.slice(start, end)` | Copies a range using zero-based Unicode scalar offsets, with an inclusive start and exclusive end. Both bounds are `int64`. |
+| `s.count(part)` | Counts non-overlapping matches. An empty search counts every code-point boundary, including both ends. |
+| `s.trimPrefix(prefix)`, `s.trimSuffix(suffix)` | Remove one exact match at the specified edge, when present. |
+| `s.trimSpace()`, `s.trimChars(chars)`, `s.trimLeft(chars)`, `s.trimRight(chars)` | `trimSpace()` is equivalent to `trim()`. The other methods remove scalars in `chars` from both ends, the start, or the end, respectively. |
+| `s.replace(old, replacement, limit)` | Replaces up to `limit` non-overlapping matches. A negative limit replaces all matches. Zero preserves the original content. |
+| `s.repeat(count)` | Repeats the string `count` times. Zero produces an empty string. A negative count raises a runtime error. |
+| `s.compare(other)` | Returns `-1`, `0`, or `1` in lexicographic UTF-8 byte order. |
+| `s.toLower()`, `s.toUpper()` | Return new strings using Unicode 16.0 default case mappings. Mappings may expand to several scalars. |
+| `s.toTitle()` | Applies the Unicode titlecase mapping to each scalar. For example, `"ǳ a".toTitle()` returns `"ǲ A"`. |
+| `s.equalFold(other)` | Tests equality using full Unicode case folding. For example, `"Straße".equalFold("STRASSE")` is true. |
 
 String methods use `.` on a non-null string. Use `??` to supply a value before calling a method on a nullable string.
+
+Case operations are locale-independent and do not normalize text. Use `==` for exact equality and `compare()` for case-sensitive order.
+
+A slice requires `0 <= start <= end <= s.codePointCount()`. Equal bounds return an empty string, including at the end of the source. Invalid bounds raise a runtime error. Unicode scalar offsets can separate a combining mark from its base character.
 
 ```vo4
 string lời_chào(string v_tên) {
@@ -340,7 +402,7 @@ Direct reads of non-null value fields through `this?.` can be used as non-null v
 
 ## Constructors
 
-Declare one `constructor(...)` inside a class. Its parameters follow the usual `v_` and `w_` rules. Call it with `new ClassName(...)` for a strong local or an embedded field, or pass its arguments to `appendNew(...)` for an embedded list element. A class with no constructor supports default initialization with no arguments.
+Declare one `constructor(...)` inside a class. Its parameters follow the usual `v_` and `w_` rules. Call it with `new ClassName(...)` for a strong local or an embedded field. Use `list.add(new ClassName(...))` to construct an embedded list element. A class with no constructor supports default initialization with no arguments.
 
 Fields start with their type defaults before the constructor body runs. Inside a constructor, `this.` accesses the object being initialized. The compiler prohibits passing, storing, or converting constructor `this` to a weak reference, and prohibits calling ordinary methods on it. Ordinary instance methods use weak `this?.`.
 

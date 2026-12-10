@@ -1,0 +1,4 @@
+module indirect_cycle_a;
+import indirect_cycle_b;
+
+void main() {}

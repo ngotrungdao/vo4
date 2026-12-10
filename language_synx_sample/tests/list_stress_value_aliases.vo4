@@ -1,0 +1,44 @@
+class Catalog {
+    List<string> e_names;
+    int64 v_calls;
+}
+
+int64 index_once(Catalog w_catalog) {
+    w_catalog?.v_calls = (w_catalog?.v_calls ?? 0) + 1;
+    return 1;
+}
+
+string shift_before_replace(Catalog w_catalog) {
+    w_catalog?.v_calls = (w_catalog?.v_calls ?? 0) + 1;
+    w_catalog?.e_names?.insertAt(0, "prefix");
+    return "joined:" + "replacement";
+}
+
+string replace_list(Catalog w_catalog) {
+    w_catalog?.e_names = new List<string>();
+    w_catalog?.e_names?.add("fresh");
+    return "discarded:" + "value";
+}
+
+string make_report() {
+    Catalog s_catalog = new Catalog();
+    s_catalog.e_names = new List<string>();
+    List<string> w_names = s_catalog.e_names;
+    w_names?.add("Bình".toUpper());
+    w_names?.add("An");
+    w_names?.replaceAt(index_once(s_catalog), shift_before_replace(s_catalog));
+    print(s_catalog.v_calls == 2);
+    print((w_names?.join("|") ?? "") == "prefix|joined:replacement|An");
+
+    string v_snapshot = w_names?.join(" · ") ?? "";
+    w_names?.insertAt(0, replace_list(s_catalog));
+    print(w_names == null && (s_catalog.e_names?.join("|") ?? "") == "fresh");
+    print((s_catalog.e_names?.indexOf("discarded:value") ?? 0) == -1);
+    return v_snapshot;
+}
+
+void main() {
+    string v_result = make_report();
+    print(v_result == "prefix · joined:replacement · An");
+    print(v_result.slice(0, 6) == "prefix");
+}

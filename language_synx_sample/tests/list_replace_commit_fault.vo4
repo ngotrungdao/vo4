@@ -1,0 +1,19 @@
+class Child { string v_label; }
+
+class Item {
+    Child e_child;
+    constructor(List<embed Item> w_list) {
+        this.e_child = new Child();
+        this.e_child?.v_label = "child:" + "allocated";
+        if (w_list != null) {
+            w_list?.clear();
+            print(this.e_child?.v_label ?? "");
+        }
+    }
+}
+
+void main() {
+    List<embed Item> s_items = new List<embed Item>();
+    s_items.add(new Item(null));
+    s_items.replaceAt(0, new Item(s_items));
+}

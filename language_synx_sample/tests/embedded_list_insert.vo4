@@ -1,0 +1,51 @@
+class Box { List<embed Node> e_nodes; }
+class Child { string v_label; }
+class Empty {}
+
+class Node {
+    int64 v_number;
+    Child e_child;
+
+    constructor(int64 v_number, Box w_box) {
+        this.v_number = v_number;
+        this.e_child = new Child();
+        this.e_child?.v_label = `child:${v_number}`;
+        if (w_box != null) {
+            w_box?.e_nodes = null;
+        }
+    }
+}
+
+int64 expire(Box w_box) {
+    w_box?.e_nodes = null;
+    return 8;
+}
+
+void main() {
+    List<embed Empty> s_empty = new List<embed Empty>();
+    s_empty.insertAt(0, new Empty());
+    print(s_empty.count() == 1 && s_empty[0] != null);
+
+    Box s_box = new Box();
+    s_box.e_nodes = new List<embed Node>();
+    List<embed Node> w_list = s_box.e_nodes;
+    w_list?.insertAt(0, new Node(1, null));
+    w_list?.insertAt(1, new Node(2, null));
+    w_list?.insertAt(2, new Node(3, null));
+    w_list?.insertAt(3, new Node(4, null));
+    Node w_second = w_list?.[1];
+    Child w_child = w_second?.e_child;
+    w_list?.insertAt(1, new Node(9, null));
+    print((w_list?.count() ?? 0) == 5);
+    print((w_list?.[1]?.v_number ?? 0) == 9 && (w_list?.[2]?.v_number ?? 0) == 2);
+    print((w_second?.v_number ?? 0) == 2 && (w_child?.v_label ?? "") == "child:2");
+    w_list?.removeAt(2);
+    print(w_second == null && w_child == null);
+
+    w_list?.insertAt(0, new Node(5, s_box));
+    print(w_list == null);
+    s_box.e_nodes = new List<embed Node>();
+    List<embed Node> w_fresh = s_box.e_nodes;
+    w_fresh?.insertAt(0, new Node(expire(s_box), null));
+    print(w_fresh == null);
+}

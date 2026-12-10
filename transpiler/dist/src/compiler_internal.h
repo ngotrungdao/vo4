@@ -53,9 +53,22 @@ typedef struct {
     const char *name;
     const char *runtime;
     Type result;
-    unsigned arity;
+    Type parameters[3];
 } StringOperation;
 enum { LIST_NONE, LIST_EMBED, LIST_WEAK, LIST_VALUE_BASE };
+/* Managed type tags are zero for classes, positive for lists, and negative for maps. */
+typedef struct MapType {
+    int id;
+    Type key, value;
+    Token declaration;
+    Token referent_name;
+    struct Class *referent;
+    struct MapType *next;
+} MapType;
+extern MapType *map_types;
+int intern_map_type(Token declaration, Type key, Type value, Token referent);
+MapType *map_type(int id);
+int map_key_supported(Type type);
 typedef enum { LITERAL, VARIABLE, CALL, NEGATE, BINARY, FIELD, NEW_OBJECT, INDEX, METHOD } ExpressionKind;
 typedef struct Expression {
     ExpressionKind kind;
@@ -117,6 +130,8 @@ typedef struct Statement {
     Expression *value;
     Expression *destination;
     Token class_name, constructor;
+    Token iteration_value, iteration_class;
+    Type iteration_type;
     int list_type, list_constructor;
     struct Statement *body, *alternative, *next;
 } Statement;
@@ -196,6 +211,7 @@ int implements_interface(Class *actual, Class *interface_type);
 void require_concrete(Class *class_type);
 Binding *object_binding(Expression *e);
 Binding *resolve_list_receiver(Expression *e);
+Type common_list_method(const char *name);
 Type hint(Expression *e);
 const StringOperation *string_operation(Token method);
 int has_fractional_literal(Expression *e);

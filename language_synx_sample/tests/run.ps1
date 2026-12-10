@@ -38,17 +38,85 @@ try {
             @{ Name = 'weak_scope_release'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 2 },
             @{ Name = 'weak_scope_live_owner'; Status = 0; Output = "42`n42`n42"; OnlyOwnerBeforeSecondWeak = $true },
             @{ Name = 'weak_cleanup'; Status = 0; Output = "true`ntrue`n2`ntrue`n3`n0" },
+            @{ Name = 'strong_scope_cleanup'; Status = 0; Output = ((@('true') * 17) -join "`n"); EmptyBeforeCallocAfter = 37 },
             @{ Name = 'embedded_lifetime'; Status = 0; Output = "true`n7`ntrue`n12`ntrue`ntrue`ntrue" },
             @{ Name = 'embedded_list'; Status = 0; Output = "41`ntrue`n42`ntrue`ntrue`ntrue" },
             @{ Name = 'list_iteration'; Status = 0; Output = "5`n7`n5`n7`ntrue`n5`ntrue" },
             @{ Name = 'list_iteration_mutation'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
             @{ Name = 'list_iteration_append'; Status = 1; Output = "1`nVO4 cannot structurally modify a list during iteration"; Unordered = $true },
             @{ Name = 'value_lists'; Status = 0; Output = "9`n7`n9`n9`nmissing`nnone`nentry:7`nentry:7`nname:1`nchanged:2`nexpired`nexpired" },
+            @{ Name = 'list_join'; Status = 0; Output = ((@('true') * 15) -join "`n") },
+            @{ Name = 'list_clear'; Status = 0; Output = ((@('true') * 11) -join "`n") },
+            @{ Name = 'list_clear_value_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_clear_weak_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_clear_embedded_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_insert'; Status = 0; Output = ((@('true') * 7) -join "`n") },
+            @{ Name = 'list_insert_bounds'; Status = 1; Output = 'VO4 list index out of bounds' },
+            @{ Name = 'list_insert_revalidate'; Status = 1; Output = 'VO4 list index out of bounds' },
+            @{ Name = 'list_insert_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'embedded_list_insert'; Status = 0; Output = ((@('true') * 7) -join "`n") },
+            @{ Name = 'embedded_list_insert_bounds'; Status = 1; Output = 'VO4 list index out of bounds' },
+            @{ Name = 'embedded_list_insert_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'embedded_list_insert_commit_fault'; Status = 1; Output = "staged:value:child`nVO4 list index out of bounds"; Unordered = $true },
+            @{ Name = 'list_replace'; Status = 0; Output = ((@('true') * 8) -join "`n") },
+            @{ Name = 'list_replace_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_replace_commit_fault'; Status = 1; Output = "child:allocated`nVO4 list index out of bounds"; Unordered = $true },
+            @{ Name = 'list_replace_bounds'; Status = 1; Output = 'VO4 list index out of bounds' },
+            @{ Name = 'list_reserve'; Status = 0; Output = ((@('true') * 13) -join "`n") },
+            @{ Name = 'list_reserve_negative'; Status = 1; Output = 'VO4 list limit exceeded' },
+            @{ Name = 'list_reserve_overflow'; Status = 1; Output = 'VO4 list limit exceeded' },
+            @{ Name = 'list_search'; Status = 0; Output = ((@('true') * 15) -join "`n") },
+            @{ Name = 'list_identity_search'; Status = 0; Output = ((@('true') * 14) -join "`n") },
+            @{ Name = 'list_remove'; Status = 0; Output = ((@('true') * 15) -join "`n") },
+            @{ Name = 'list_remove_value_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_remove_weak_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_remove_embedded_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_last_index'; Status = 0; Output = ((@('true') * 12) -join "`n") },
+            @{ Name = 'list_remove_all'; Status = 0; Output = ((@('true') * 14) -join "`n") },
+            @{ Name = 'list_remove_all_value_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_remove_all_weak_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_remove_all_embedded_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_stress_shared_targets'; Status = 0; Output = ((@('true') * 8) -join "`n") },
+            @{ Name = 'list_stress_value_aliases'; Status = 0; Output = ((@('true') * 6) -join "`n") },
+            @{ Name = 'list_stress_nested_owners'; Status = 0; Output = ((@('true') * 7) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'list_stress_cross_subtrees'; Status = 0; Output = ((@('true') * 5) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'list_stress_nested_iteration'; Status = 0; Output = ((@('true') * 5) -join "`n") },
+            @{ Name = 'list_stress_nested_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration'; SweepFaults = $true },
+            @{ Name = 'list_stress_constructor_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'list_stress_revalidated_index_fault'; Status = 1; Output = 'VO4 list index out of bounds'; SweepFaults = $true },
+            @{ Name = 'list_stress_reserved_index_fault'; Status = 1; Output = 'VO4 list index out of bounds'; SweepFaults = $true },
+            @{ Name = 'value_maps'; Status = 0; Output = ((@('true') * 13) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'value_map_duplicate'; Status = 1; Output = 'VO4 duplicate map key'; SweepFaults = $true },
+            @{ Name = 'value_map_iteration_mutation'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
+            @{ Name = 'weak_maps'; Status = 0; Output = ((@('true') * 11) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'weak_map_prune_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
+            @{ Name = 'embedded_maps'; Status = 0; Output = ((@('true') * 8) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'embedded_map_constructor_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'embedded_map_reentrant_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during element construction'; SweepFaults = $true },
+            @{ Name = 'embedded_map_duplicate'; Status = 1; Output = 'VO4 duplicate map key'; SweepFaults = $true },
+            @{ Name = 'embedded_map_missing'; Status = 1; Output = 'VO4 map key does not exist'; SweepFaults = $true },
+            @{ Name = 'embedded_map_replace_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
+            @{ Name = 'map_pair_values'; Status = 0; Output = ((@('true') * 5) -join "`n") },
+            @{ Name = 'map_pair_weak'; Status = 0; Output = ((@('true') * 6) -join "`n") },
+            @{ Name = 'map_pair_embedded'; Status = 0; Output = ((@('true') * 5) -join "`n") },
+            @{ Name = 'map_pair_values_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'map_pair_weak_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'map_pair_embedded_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
             @{ Name = 'weak_lists'; Status = 0; Output = "4`ntrue`n8`n8`n3`n8`n8`n1`n8" },
+            @{ Name = 'weak_list_auto_cleanup'; Status = 0; Output = "true`n-1`n9`n3`n9`ntrue`n3`n9`n1" },
             @{ Name = 'string_values'; Status = 0; Output = "true`nold:5|new:7`nold:5`nnew:7`ngone`n1234567890123456789012345678901old:5true`nfalse" },
             @{ Name = 'string_fault'; Status = 1; Output = 'VO4 integer arithmetic error' },
             @{ Name = 'string_operations'; Status = 0; Output = (@(("Ch{0}o B{1}nh" -f [char]0xe0, [char]0xec), 'true', 'true', 'true', 'false', '5', '4', '2', '4', '1', 'true', 'true', 'true', '0', '0', 'Hello', 'true', 'bba', ("|B|{0}|n|h|" -f [char]0xec), 'x', 'keep', 'trim', '117', ("Ch{0}o B{1}nh!!!" -f [char]0xe0, [char]0xec), 'true', 'true', '4') -join "`n") },
             @{ Name = 'string_queries'; Status = 0; Output = "true`ntrue`ntrue`n5`n4"; NoAllocations = $true },
+            @{ Name = 'string_search_and_transform'; Status = 0; Output = (@('1', '7', '-1', '-1', '0', '11', 'true', 'false', 'false', 'true', 'false', 'false', '12', '2', '1', '-1', '1', '0', 'true', 'true', 'true', 'true', 'true', 'true', 'true', 'true', 'bbaa', 'aaaa', 'bbbb', 'true', 'true', '|', 'true', 'true', '12', '24') -join "`n") },
+            @{ Name = 'string_repeat_fault'; Status = 1; Output = 'VO4 string repeat count must be nonnegative' },
+            @{ Name = 'unicode_case'; Status = 0; Output = ((@('true') * 24) -join "`n") },
+            @{ Name = 'unicode_case_queries'; Status = 0; Output = "true`ntrue`ntrue"; NoAllocations = $true },
+            @{ Name = 'string_slice'; Status = 0; Output = ((@('true') * 8) -join "`n") },
+            @{ Name = 'string_slice_negative'; Status = 1; Output = 'VO4 string slice bounds out of range' },
+            @{ Name = 'string_slice_reversed'; Status = 1; Output = 'VO4 string slice bounds out of range' },
+            @{ Name = 'string_slice_past_end'; Status = 1; Output = 'VO4 string slice bounds out of range' },
+            @{ Name = 'string_slice_empty_past_end'; Status = 1; Output = 'VO4 string slice bounds out of range' },
             @{ Name = 'class_methods'; Status = 0; Output = "node:5`nchild:7`ntrue`nskipped`nrevalidated" },
             @{ Name = 'method_fault'; Status = 1; Output = 'VO4 integer arithmetic error' },
             @{ Name = 'constructors'; Status = 0; Output = "dog:root`ndog:child`ntrue`ndog:new`ntrue`ndog:child" },
@@ -93,15 +161,17 @@ try {
             if ($LASTEXITCODE) { throw "Allocation probe build failed for $($case.Name)" }
             Invoke-CheckedProgram $probePath @() $case.Status $case.Output -Unordered:([bool]$case.Unordered)
 
-            if ($case.Status -eq 0) {
-                for ($failure = 1; $failure -le 64; $failure++) {
+            if ($case.Status -eq 0 -or $case.SweepFaults) {
+                $limit = if ($case.AllocationLimit) { $case.AllocationLimit } else { 64 }
+                for ($failure = 1; $failure -le $limit; $failure++) {
                     $result = Invoke-Captured $probePath @($failure)
-                    if ($result.Status -eq 0) { break }
-                    if ($result.Status -ne 1 -or $result.Text -notmatch '(?m)^VO4 ((embedded )?object allocation|embedded list allocation|weak handle acquisition|string allocation) failed$') {
+                    if ($case.Status -eq 0 -and $result.Status -eq 0) { break }
+                    if ($case.SweepFaults -and $result.Status -eq $case.Status -and $result.Text -ceq $case.Output) { break }
+                    if ($result.Status -ne 1 -or $result.Text -notmatch '(?m)^VO4 ((embedded )?object allocation|embedded list allocation|map allocation|weak handle acquisition|string allocation) failed$') {
                         throw "Unexpected result injecting allocation failure $failure into $($case.Name): $($result.Text)"
                     }
                 }
-                if ($failure -gt 64) { throw "Allocation sweep exceeded its limit for $($case.Name)" }
+                if ($failure -gt $limit) { throw "Allocation sweep exceeded its limit for $($case.Name)" }
                 if ($case.NoAllocations -and $failure -ne 1) { throw "Unexpected allocation in $($case.Name)" }
                 Write-Output "PASS $($case.Name), including $($failure - 1) allocation failures"
             } else {
@@ -114,7 +184,17 @@ try {
         & $tcc '-Wl,--dynamicbase' -DEMBEDDED_PROBE -o embedded-probe.exe probe.c
         if ($LASTEXITCODE) { throw 'Embedded runtime probe build failed' }
         Invoke-CheckedProgram '.\embedded-probe.exe' @() 0 ''
-        Write-Output 'PASS embedded growth, rollback, invalidation, and cleanup'
+        Write-Output 'PASS list runtime cleanup, including clear and target expiration'
+
+        $mapSource = Join-Path $PSScriptRoot 'value_maps.vo4'
+        & $compiler --emit-c $mapSource program.c
+        if ($LASTEXITCODE) { throw 'VO4 compilation failed for the map runtime probe' }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'map_probe.h') -Destination 'map_probe.h'
+        $probeFiles += 'map-probe.exe'
+        & $tcc '-Wl,--dynamicbase' -DMAP_PROBE -o map-probe.exe probe.c
+        if ($LASTEXITCODE) { throw 'Map runtime probe build failed' }
+        Invoke-CheckedProgram '.\map-probe.exe' @() 0 ''
+        Write-Output 'PASS map collisions, ordered rehash, allocation rollback, and cleanup'
 
         $compilerSource = Join-Path $root 'transpiler/dist/src'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'compiler_cleanup_probe.h') -Destination 'compiler_cleanup_probe.h'
@@ -128,8 +208,21 @@ try {
         if ($LASTEXITCODE) { throw "Compiler cleanup probe failed ($LASTEXITCODE)" }
 
         $rejections = @{
+            reject_map_key = "type 'Point' is not a supported map key"
+            reject_weak_map_value_type = "expected weak reference to 'Note', got 'Other'"
+            reject_embedded_map_assignment = 'embedded map elements require insert or replace with a constructor'
+            reject_list_pair_iteration = 'key/value for-in requires a map'
+            reject_map_pair_type = 'for-in value binding must match the map value type'
+            reject_list_join_type = 'join requires List<string>'
+            reject_list_search_weak = "expected weak reference to 'Item', got 'Other'"
+            reject_list_search_type = 'expected int64, got string'
+            reject_list_join_separator = 'expected string, got int64'
+            reject_list_insert_embedded = 'embedded list insertAt expects an index and new Note(...)'
+            reject_embedded_add_existing = 'embedded list add expects new Note(...)'
+            reject_embedded_add_wrong_class = "embedded list add requires a constructor for 'Note'"
             reject_nullable_string_method = 'expected non-null string, got nullable string'
             reject_string_method_arity = "string method 'replaceAll' expects 2 argument(s)"
+            reject_string_repeat_type = 'expected int64, got string'
             reject_weak_list_element = "expected weak reference to 'Item', got 'Other'"
             reject_value_list_element = 'expected int64, got string'
             reject_list_iteration_type = 'for-in binding must match the list element type'
@@ -206,6 +299,7 @@ try {
             internal_app = "'geometry.internal_number' is private to module 'geometry'"
             private_type_app = "'geometry._Hidden' is private to module 'geometry'"
             cycle_a = 'circular import'
+            indirect_cycle_a = 'circular import'
             missing_app = "could not load module 'unknown_module'"
             unqualified_app = "unknown callable function 'scale'"
             private_export = "private name '_secret' cannot be public"
@@ -239,7 +333,7 @@ try {
     [Console]::OutputEncoding = $previousEncoding
     # Remove only the files this script creates inside its unique temporary directory.
     foreach ($name in @('probe.c', 'program.c', 'rejected.c', 'embedded_probe.h',
-        'compiler_cleanup_probe.h', 'compiler-output.c', 'compiler-diagnostics.txt') + $probeFiles) {
+        'map_probe.h', 'compiler_cleanup_probe.h', 'compiler-output.c', 'compiler-diagnostics.txt') + $probeFiles) {
         $artifact = Join-Path $scratchPath $name
         if (Test-Path -LiteralPath $artifact) { Remove-Item -LiteralPath $artifact }
     }

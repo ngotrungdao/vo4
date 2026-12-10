@@ -1,0 +1,14 @@
+class Person {
+    string v_name;
+    constructor(string v_name) { this.v_name = v_name; }
+}
+
+void main() {
+    Map<string, embed Person> s_people = new Map<string, embed Person>();
+    s_people.insert("first", new Person("Bình"));
+    Person w_old = s_people["first"];
+    s_people.replace("first", new Person("An"));
+    print(w_old == null);
+    print(s_people["first"]?.v_name ?? "");
+    print(s_people.remove("first"));
+}

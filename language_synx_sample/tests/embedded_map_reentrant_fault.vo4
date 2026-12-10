@@ -1,0 +1,13 @@
+class Item {
+    constructor(Map<string, embed Item> w_map) {
+        if (w_map != null) {
+            w_map?.clear();
+        }
+    }
+}
+
+void main() {
+    Map<string, embed Item> s_items = new Map<string, embed Item>();
+    s_items.insert("original", new Item(null));
+    s_items.replace("original", new Item(s_items));
+}
