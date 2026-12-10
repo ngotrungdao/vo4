@@ -1,0 +1,2 @@
+struct Point { string v_name; }
+void main() {}

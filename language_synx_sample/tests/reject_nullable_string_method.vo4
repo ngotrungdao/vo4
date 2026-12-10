@@ -1,0 +1,4 @@
+void main() {
+    string? v_text = null;
+    print(v_text.byteLength());
+}

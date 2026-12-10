@@ -1,0 +1,10 @@
+struct Point {
+    int64 v_x;
+    int64 v_y;
+
+    constructor(int64 v_x) { this.v_x = v_x; }
+}
+
+void main() {
+    Point v_point = Point(1, 2);
+}

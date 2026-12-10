@@ -1,0 +1,6 @@
+struct Point {
+    int64 v_x;
+    Point leak() { return this; }
+}
+
+void main() {}

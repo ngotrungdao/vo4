@@ -1,0 +1,65 @@
+interface Labeled { string? label(); }
+class Entry implements Labeled {
+    string? v_name;
+    int64? v_score;
+
+    string? label() { return this?.v_name; }
+}
+class Box { Entry e_entry; }
+
+int64? pass_score(int64? v_score) {
+    return v_score;
+}
+
+string? pass_text(string? v_text, bool v_keep) {
+    if (v_keep) { return v_text; }
+    v_text = null;
+    return v_text;
+}
+
+string? remove_entry(Box w_box) {
+    w_box?.e_entry = null;
+    return `discard:${3}`;
+}
+
+void main() {
+    int64? v_score;
+    print(v_score == null);
+    v_score = pass_score(0);
+    print(v_score == 0 && v_score != null);
+    v_score = pass_score(null);
+    print(v_score ?? 9);
+    bool? v_flag = false;
+    print(v_flag ?? true);
+    float32? v_ratio = 2.5;
+    float64? v_empty_ratio;
+    print(v_ratio ?? 0.0);
+    print(v_empty_ratio ?? 1.5);
+
+    string? v_blank = "";
+    print(v_blank != null);
+    string? v_name = `name:${4}`;
+    v_name = v_name;
+    string? v_copy = pass_text(v_name, true);
+    print(v_copy == v_name);
+    print(pass_text(v_name, false) == null);
+    print(v_name ?? "missing");
+    v_name = null;
+    print(v_name ?? v_copy ?? "missing");
+    v_copy = null;
+    print((v_name ?? v_copy) == null);
+
+    Box s_box = new Box();
+    s_box.e_entry = new Entry();
+    Entry w_entry = s_box.e_entry;
+    Labeled w_view = w_entry;
+    print(w_view?.label() == null);
+    w_entry?.v_name = `entry:${5}`;
+    w_entry?.v_score = 0;
+    print(w_view?.label() ?? "missing");
+    print(w_entry?.v_score ?? 9);
+    w_entry?.v_name = null;
+    print(w_view?.label() == null);
+    w_entry?.v_name = remove_entry(s_box);
+    print(w_view?.label() ?? "expired");
+}

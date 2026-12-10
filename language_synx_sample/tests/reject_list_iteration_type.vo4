@@ -1,0 +1,7 @@
+class Item {}
+class Other {}
+
+void main() {
+    List<embed Item> s_items = new List<embed Item>();
+    for (Other w_other in s_items) {}
+}

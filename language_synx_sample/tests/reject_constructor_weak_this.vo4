@@ -1,0 +1,9 @@
+class Node {
+    int64 v_value;
+
+    constructor() {
+        this?.v_value = 3;
+    }
+}
+
+void main() {}

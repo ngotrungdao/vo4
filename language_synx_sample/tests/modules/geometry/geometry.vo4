@@ -1,0 +1,23 @@
+module geometry;
+
+public int64 rectangle(int64 v_width, {int64 v_height}) {
+    return _multiply(v_width, v_height);
+}
+
+public int64 scale(int64 v_input) { return _multiply(v_input, 2); }
+public int64 scale(int64 v_input, int64 v_factor) { return _multiply(v_input, v_factor); }
+int64 scale(int64 v_input, int64 v_factor, int64 v_offset) {
+    return _multiply(v_input, v_factor) + v_offset;
+}
+
+public struct Point { int64 v_x; }
+
+public int64 sum(Point v_point) { return v_point.v_x; }
+
+public class Counter {
+    int64 _v_count;
+
+    constructor() { this._v_count = 42; }
+
+    int64 read() { return this?._v_count; }
+}

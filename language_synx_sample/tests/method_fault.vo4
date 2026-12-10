@@ -1,0 +1,14 @@
+class Node {
+    string v_label;
+
+    int64 divide(string v_label, int64 v_denominator) {
+        this?.v_label = v_label;
+        return 1 : v_denominator;
+    }
+}
+
+void main() {
+    Node s_node = new Node();
+    int64 v_zero;
+    print(s_node.divide(`label:${42}`, v_zero));
+}

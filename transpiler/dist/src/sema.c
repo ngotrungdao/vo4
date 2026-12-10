@@ -1,0 +1,752 @@
+#include "compiler_internal.h"
+#include <string.h>
+
+Binding *locals;
+Class *current_class;
+StructType *current_struct;
+StructType *struct_layouts;
+static Binding *declared;
+static const char *const vo_types[] = {
+    "invalid", "void", "int64", "float64", "float32", "bool", "string",
+    "int64?", "float64?", "float32?", "bool?", "string?", "object", "weak reference",
+    "embedded object"
+};
+
+StructType *find_struct(Token name) {
+    for (StructType *structure = structs; structure; structure = structure->next)
+        if (structure->module == token_module(name) && equal(structure->name.text, name.text))
+            return structure;
+    return NULL;
+}
+
+void validate_selective_imports(SourceUnit *units) {
+    for (SourceUnit *unit = units; unit; unit = unit->next) {
+        for (ModuleImport *entry = unit->imports; entry; entry = entry->next) {
+            for (ImportSelection *selection = entry->selections; selection; selection = selection->next) {
+                Token name = selection->name;
+                StructType *local_struct = find_struct(name);
+                if (find_function(name) || find_class(name) || (local_struct && local_struct->defined)) {
+                    locate(name);
+                    fail("imported name '%s' conflicts with a declaration in module '%s'", name.text, unit->module->name);
+                }
+
+                name.qualified = entry->module;
+                Class *class_type = find_class(name);
+                StructType *structure = find_struct(name);
+                int found = class_type || (structure && structure->defined);
+                int exported = (class_type && class_type->exported) ||
+                               (structure && structure->defined && structure->exported);
+                for (Function *function = functions; function; function = function->next) {
+                    if (token_module(function->name) == entry->module && equal(function->name.text, name.text)) {
+                        found = 1;
+                        exported |= function->exported;
+                    }
+                }
+                if (!found) {
+                    locate(name);
+                    fail("module '%s' has no declaration '%s'", entry->module->name, name.text);
+                }
+                require_visible(name, exported);
+            }
+        }
+    }
+}
+
+StructType *struct_for_type(Type type) {
+    if (type >= FIRST_STRUCT)
+        for (StructType *structure = structs; structure; structure = structure->next)
+            if (structure->type == type)
+                return structure;
+    return NULL;
+}
+
+StructType *intern_struct(Token name) {
+    StructType *structure = find_struct(name);
+    if (!structure) {
+        structure = allocate(sizeof(*structure));
+        structure->name = name;
+        structure->module = token_module(name);
+        structure->type = structs ? structs->type + 1 : FIRST_STRUCT;
+        structure->next = structs;
+        structs = structure;
+    }
+    if (name.qualified)
+        structure->external_use = name;
+    return structure;
+}
+
+static Function *find_struct_method(StructType *structure, const char *name) {
+    for (Function *method = structure->methods; method; method = method->next)
+        if (equal(method->name.text, name))
+            return method;
+    return NULL;
+}
+
+Function *resolve_struct_method(Expression *e, StructType *structure) {
+    if (e->weak_access)
+        fail("struct methods use '.' on a non-null value");
+    Function *method = find_struct_method(structure, e->token.text);
+    if (!method)
+        fail("struct '%s' has no method '%s'", structure->name.text, e->token.text);
+    if (method->name.text[0] == '_' && current_struct != structure)
+        fail("method '%s' is private", method->name.text);
+    return method;
+}
+
+const char *type_name(Type type) {
+    StructType *structure = struct_for_type(type);
+    return structure ? structure->name.text : vo_types[type];
+}
+
+int has_nullable_storage(Type type) {
+    return type >= NULL_INTEGER && type <= NULL_TEXT;
+}
+
+Type base_value_type(Type type) {
+    return has_nullable_storage(type) ? type - NULL_INTEGER + INTEGER : type;
+}
+
+Type nullable_type(Type type) {
+    return type >= INTEGER && type <= TEXT ? type - INTEGER + NULL_INTEGER : INVALID;
+}
+
+Type type_of(const char *text) {
+    for (Type type = VOID; type <= TEXT; type++)
+        if (equal(text, vo_types[type]))
+            return type;
+    return INVALID;
+}
+
+Binding *find_local(const char *name) {
+    for (Binding *local = locals; local; local = local->next)
+        if (equal(local->name, name))
+            return local;
+    return NULL;
+}
+
+void bind(const char *name, Type type) {
+    Binding *local;
+    if (type == VOID)
+        fail("variable '%s' cannot have type void", name);
+    for (Binding *previous = declared; previous; previous = previous->next_declared)
+        if (equal(previous->name, name))
+            fail("duplicate variable '%s'", name);
+    local = allocate(sizeof(*local));
+    *local = (Binding){name, type, locals, declared};
+    locals = local;
+    declared = local;
+}
+
+void reset_bindings(void) {
+    locals = NULL;
+    declared = NULL;
+}
+
+int comparison(const char *operator) {
+    return strchr("=!<>", *operator) != NULL;
+}
+
+Function *find_function(Token name) {
+    for (Function *function = functions; function; function = function->next)
+        if (token_module(function->name) == token_module(name) && equal(function->name.text, name.text))
+            return function;
+    return NULL;
+}
+
+unsigned parameter_count(Function *function) {
+    unsigned count = 0;
+    for (Binding *parameter = function->parameters; parameter; parameter = parameter->next)
+        ++count;
+    return count;
+}
+
+static Function *find_function_with_arity(Token name, unsigned count) {
+    for (Function *function = functions; function; function = function->next)
+        if (token_module(function->name) == token_module(name) &&
+            equal(function->name.text, name.text) && parameter_count(function) == count)
+            return function;
+    return NULL;
+}
+
+Function *find_function_call(Expression *call) {
+    unsigned count = 0;
+    for (Expression *argument = call->arguments; argument; argument = argument->next)
+        ++count;
+    Function *function = find_function_with_arity(call->token, count);
+    if (function)
+        require_visible(call->token, function->exported);
+    return function;
+}
+
+static Function *find_own_method(Class *owner, const char *name) {
+    for (Function *method = owner->methods; method; method = method->next)
+        if (equal(method->name.text, name))
+            return method;
+    return NULL;
+}
+
+Function *find_method(Class *owner, const char *name) {
+    for (; owner; owner = owner->base) {
+        Function *method = find_own_method(owner, name);
+        if (method)
+            return method;
+    }
+    return NULL;
+}
+
+static Binding *find_field(Class *owner, const char *name) {
+    for (; owner; owner = owner->base)
+        for (Binding *field = owner->fields; field; field = field->next)
+            if (equal(field->name, name))
+                return field;
+    return NULL;
+}
+
+static void check_member_access(Class *owner, const char *name, const char *kind, int protected_member) {
+    if (name[0] == '_' && current_class != owner)
+        fail("%s '%s' is private", kind, name);
+    if (protected_member && !is_subclass(current_class, owner))
+        fail("%s '%s' is protected", kind, name);
+}
+
+Function *resolve_method(Expression *e, Binding *receiver) {
+    Function *method;
+    if (receiver->type == OBJECT && equal(receiver->name, "this"))
+        fail("constructor 'this' cannot call instance methods");
+    if ((receiver->type != OBJECT) != e->weak_access)
+        fail("use '%s' for this method call", receiver->type == OBJECT ? "." : "?.");
+    method = find_method(receiver->class_type, e->token.text);
+    if (!method)
+        fail("class '%s' has no method '%s'", receiver->class_type->name.text, e->token.text);
+    check_member_access(method->owner, method->name.text, "method", method->protected_member);
+    return method;
+}
+
+Class *find_class(Token name) {
+    for (Class *class_type = classes; class_type; class_type = class_type->next)
+        if (token_module(class_type->name) == token_module(name) && equal(class_type->name.text, name.text))
+            return class_type;
+    return NULL;
+}
+
+Class *require_class(Token name) {
+    Class *class_type = find_class(name);
+    if (!class_type) {
+        locate(name);
+        if (find_struct(name))
+            fail("struct '%s' is a value and cannot be used as an object reference", name.text);
+        fail("unknown class '%s'", name.text);
+    }
+    require_visible(name, class_type->exported);
+    return class_type;
+}
+
+int is_subclass(Class *actual, Class *expected) {
+    for (; actual; actual = actual->base)
+        if (actual == expected)
+            return 1;
+    return 0;
+}
+
+int implements_interface(Class *actual, Class *interface_type) {
+    for (; actual; actual = actual->base)
+        for (InterfaceLink *link = actual->interfaces; link; link = link->next)
+            if (link->type == interface_type)
+                return 1;
+    return 0;
+}
+
+void require_concrete(Class *class_type) {
+    if (class_type->interface_type)
+        fail("cannot construct interface '%s'", class_type->name.text);
+    if (class_type->abstract_class)
+        fail("cannot construct abstract class '%s'", class_type->name.text);
+}
+
+static Binding *lookup_binding(Expression *e) {
+    Binding *binding = NULL;
+    if (e->kind == VARIABLE)
+        binding = find_local(e->token.text);
+    else if (e->kind == FIELD)
+        binding = resolve_field(e);
+    else if (e->kind == INDEX) {
+        Binding *list = resolve_list_receiver(e);
+        if (list->list_type >= LIST_VALUE_BASE)
+            return NULL;
+        binding = allocate(sizeof(*binding));
+        binding->type = list->list_type == LIST_WEAK ? WEAK : EMBEDDED;
+        binding->class_type = list->class_type;
+    }
+    return binding;
+}
+
+Binding *object_binding(Expression *e) {
+    Binding *binding = lookup_binding(e);
+    if (!binding || (!binding->class_type && !binding->list_type))
+        fail("expected a managed object reference");
+    return binding;
+}
+
+Class *reference_class(Token name, int list_type) {
+    if (list_type >= LIST_VALUE_BASE)
+        return NULL;
+    Class *type = require_class(name);
+    if (list_type == LIST_EMBED && type->interface_type)
+        fail("an embedded list requires a class element type");
+    return type;
+}
+
+Binding *resolve_list_receiver(Expression *e) {
+    Binding *receiver = object_binding(e->left);
+    if (!receiver->list_type)
+        fail("list operation requires List<embed T>");
+    if ((receiver->type != OBJECT) != e->weak_access) {
+        if (e->kind == INDEX)
+            fail("use %s for this list index", receiver->type == OBJECT ? "'[index]'" : "'?.[index]'");
+        fail("use '%s' for this list method", receiver->type == OBJECT ? "." : "?.");
+    }
+    return receiver;
+}
+
+Binding *resolve_field(Expression *e) {
+    Binding *owner = lookup_binding(e->left);
+    StructType *structure = struct_for_type(owner ? owner->type : hint(e->left));
+    if (structure) {
+        if (e->weak_access)
+            fail("struct fields use '.'");
+        for (Binding *field = structure->fields; field; field = field->next) {
+            if (equal(field->name, e->token.text)) {
+                if (field->name[0] == '_' && current_struct != structure)
+                    fail("field '%s' is private", field->name);
+                return field;
+            }
+        }
+        fail("struct '%s' has no field '%s'", structure->name.text, e->token.text);
+    }
+    if (!owner || !owner->class_type)
+        fail("expected a managed object or struct value");
+    if (owner->list_type)
+        fail("a list has no field '%s'", e->token.text);
+    if ((owner->type != OBJECT) != e->weak_access)
+        fail("use '%s' for %s field access", owner->type == OBJECT ? "." : "?.",
+             owner->type == WEAK ? "weak" : owner->type == EMBEDDED ? "embedded" : "strong");
+    Binding *field = find_field(owner->class_type, e->token.text);
+    if (!field)
+        fail("class '%s' has no field '%s'", owner->class_type->name.text, e->token.text);
+    check_member_access(field->declaring_class, field->name, "field", field->protected_member);
+    return field;
+}
+
+const StringOperation *string_operation(Token method) {
+    static const StringOperation operations[] = {
+        {"contains", "vo_string_contains", BOOL, 1},
+        {"startsWith", "vo_string_starts_with", BOOL, 1},
+        {"endsWith", "vo_string_ends_with", BOOL, 1},
+        {"byteLength", "vo_string_byte_length", INTEGER, 0},
+        {"codePointCount", "vo_string_code_point_count", INTEGER, 0},
+        {"trim", "vo_string_trim", TEXT, 0},
+        {"replaceAll", "vo_string_replace_all", TEXT, 2}
+    };
+    for (size_t i = 0; i < sizeof operations / sizeof operations[0]; ++i)
+        if (equal(method.text, operations[i].name))
+            return &operations[i];
+    locate(method);
+    fail("unknown string method '%s'", method.text);
+    return NULL;
+}
+
+Type hint(Expression *e) {
+    Binding *local;
+    Function *function;
+    switch (e->kind) {
+    case LITERAL:
+        return e->token.kind == STRING || e->token.kind == TEMPLATE ? TEXT : INVALID;
+    case NEW_OBJECT:
+        return INVALID;
+    case INDEX: {
+        int list_type = resolve_list_receiver(e)->list_type;
+        return list_type >= LIST_VALUE_BASE ? base_value_type(list_type - LIST_VALUE_BASE) :
+               list_type == LIST_WEAK ? WEAK : EMBEDDED;
+    }
+    case METHOD: {
+        Type receiver_type = hint(e->left);
+        if (receiver_type == TEXT)
+            return string_operation(e->token)->result;
+        StructType *structure = struct_for_type(receiver_type);
+        if (structure)
+            return base_value_type(resolve_struct_method(e, structure)->type);
+        Binding *receiver = object_binding(e->left);
+        if (receiver->list_type == LIST_WEAK && equal(e->token.text, "removeExpired"))
+            return INTEGER;
+        return receiver->list_type ? VOID : base_value_type(resolve_method(e, receiver)->type);
+    }
+    case VARIABLE:
+        local = find_local(e->token.text);
+        return local ? base_value_type(local->type) : INVALID;
+    case FIELD:
+        return base_value_type(resolve_field(e)->type);
+    case CALL: {
+        StructType *structure = find_struct(e->token);
+        if (structure) {
+            require_visible(e->token, structure->exported);
+            return structure->type;
+        }
+        function = find_function_call(e);
+        return function ? base_value_type(function->type) : INVALID;
+    }
+    case NEGATE:
+        return hint(e->left);
+    case BINARY: {
+        if (comparison(e->token.text) || equal(e->token.text, "&&") || equal(e->token.text, "||"))
+            return BOOL;
+        Type left = hint(e->left);
+        return left ? left : hint(e->right);
+    }
+    }
+    return INVALID;
+}
+
+int has_fractional_literal(Expression *e) {
+    if (e->kind == LITERAL)
+        return e->token.kind == NUMBER && strpbrk(e->token.text, ".eE") != NULL;
+    return (e->left && has_fractional_literal(e->left)) ||
+           (e->right && has_fractional_literal(e->right));
+}
+
+static void validate_parameters(Function *function) {
+    for (Binding *parameter = function->parameters; parameter; parameter = parameter->next) {
+        if (parameter->type == VOID)
+            fail("parameter '%s' cannot have type void", parameter->name);
+        if (parameter->type == WEAK) {
+            parameter->class_type = reference_class(parameter->class_name, parameter->list_type);
+        }
+    }
+}
+
+static void order_classes(void) {
+    Class *remaining = classes;
+    Class **tail = &classes;
+    while (remaining) {
+        int progress = 0;
+        for (Class **link = &remaining; *link;) {
+            Class *class_type = *link;
+            if (class_type->base && !class_type->base->ordered) {
+                link = &class_type->next;
+                continue;
+            }
+            *link = class_type->next;
+            class_type->next = NULL;
+            class_type->ordered = 1;
+            *tail = class_type;
+            tail = &class_type->next;
+            progress = 1;
+        }
+        if (!progress) {
+            locate(remaining->name);
+            fail("inheritance cycle involving '%s'", remaining->name.text);
+        }
+    }
+}
+
+static int same_signature(Function *method, Function *inherited) {
+    Binding *left = method->parameters, *right = inherited->parameters;
+    if (method->type != inherited->type)
+        return 0;
+    for (; left && right; left = left->next, right = right->next)
+        if (left->type != right->type || left->class_type != right->class_type ||
+            left->list_type != right->list_type ||
+            left->named_parameter != right->named_parameter ||
+            (left->named_parameter && !equal(left->name, right->name)))
+            return 0;
+    return !left && !right;
+}
+
+static void validate_inheritance(Class *class_type) {
+    Class *base = class_type->base;
+    locate(class_type->name);
+    for (Binding *field = class_type->fields; field; field = field->next) {
+        if (field->protected_member && field->name[0] == '_')
+            fail("protected field '%s' cannot use the private prefix", field->name);
+        if (find_field(base, field->name) || find_method(base, field->name))
+            fail("field '%s' conflicts with an inherited member", field->name);
+    }
+    for (Function *method = class_type->methods; method; method = method->next) {
+        Function *inherited = find_method(base, method->name.text);
+        locate(method->name);
+        if (method->protected_member && method->name.text[0] == '_')
+            fail("protected method '%s' cannot use the private prefix", method->name.text);
+        if ((method->declares_virtual || method->abstract_method) && method->name.text[0] == '_')
+            fail("virtual method '%s' cannot be private", method->name.text);
+        if (method->abstract_method && !class_type->abstract_class && !class_type->interface_type)
+            fail("abstract method '%s' requires an abstract class", method->name.text);
+        if (find_field(base, method->name.text))
+            fail("method '%s' conflicts with an inherited member", method->name.text);
+        if (method->declares_override) {
+            if (!inherited || !inherited->virtual_root)
+                fail("method '%s' has no virtual base method to override", method->name.text);
+            if (!same_signature(method, inherited))
+                fail("override '%s' must match the base signature", method->name.text);
+            if (method->protected_member != inherited->protected_member)
+                fail("override '%s' must preserve base visibility", method->name.text);
+            method->virtual_root = inherited->virtual_root;
+        } else {
+            if (inherited)
+                fail("method '%s' conflicts with an inherited member; virtual overrides require override",
+                     method->name.text);
+            if (method->declares_virtual || method->abstract_method)
+                method->virtual_root = method;
+        }
+    }
+    if (base && !class_type->constructor && base->constructor) {
+        locate(class_type->name);
+        if (base->constructor->parameters)
+            fail("class '%s' requires a constructor that calls super(...)",
+                 class_type->name.text);
+        Function *constructor = allocate(sizeof(*constructor));
+        constructor->name = (Token){NAME, "constructor", class_type->name.line, class_type->name.path,
+                                    class_type->name.unit};
+        constructor->type = VOID;
+        constructor->owner = class_type;
+        class_type->constructor = constructor;
+    }
+}
+
+static void validate_contracts(Class *class_type) {
+    if (class_type->interface_type)
+        return;
+    locate(class_type->name);
+    for (Class *ancestor = class_type; ancestor; ancestor = ancestor->base) {
+        if (!class_type->abstract_class) {
+            for (Function *method = ancestor->methods; method; method = method->next)
+                if (method->abstract_method && find_method(class_type, method->name.text)->abstract_method)
+                    fail("class '%s' must implement abstract method '%s'", class_type->name.text,
+                         method->name.text);
+        }
+        for (InterfaceLink *link = ancestor->interfaces; link; link = link->next) {
+            for (Function *required = link->type->methods; required; required = required->next) {
+                Function *implementation = find_method(class_type, required->name.text);
+                if (implementation && (implementation->protected_member ||
+                    !same_signature(implementation, required)))
+                    fail("method '%s' must be public and match interface '%s'", required->name.text,
+                         link->type->name.text);
+                if ((!implementation || implementation->abstract_method) && !class_type->abstract_class)
+                    fail("class '%s' must implement '%s.%s'", class_type->name.text,
+                         link->type->name.text, required->name.text);
+            }
+        }
+    }
+}
+
+static void validate_structs(void) {
+    StructType **tail = &struct_layouts;
+    size_t remaining = 0;
+    struct_layouts = NULL;
+    for (StructType *structure = structs; structure; structure = structure->next) {
+        locate(structure->name);
+        if (!structure->defined)
+            fail("unknown struct '%s'", structure->name.text);
+        if (structure->external_use.text)
+            require_visible(structure->external_use, structure->exported);
+        if (find_class(structure->name) || find_function(structure->name) ||
+            equal(structure->name.text, "print"))
+            fail("struct '%s' conflicts with another declaration", structure->name.text);
+        for (Binding *field = structure->fields; field; field = field->next) {
+            Type type = base_value_type(field->type);
+            if (type < INTEGER || (type > BOOL && type < FIRST_STRUCT))
+                fail("struct field '%s' requires a primitive, nullable primitive, or struct value",
+                     field->name);
+        }
+        for (Function *method = structure->methods; method; method = method->next) {
+            locate(method->name);
+            if (find_struct_method(structure, method->name.text) != method)
+                fail("duplicate method '%s'", method->name.text);
+            for (Binding *field = structure->fields; field; field = field->next)
+                if (equal(field->name, method->name.text))
+                    fail("method '%s' conflicts with a field", method->name.text);
+            validate_parameters(method);
+        }
+        if (structure->constructor)
+            validate_parameters(structure->constructor);
+        remaining++;
+    }
+    while (remaining) {
+        size_t before = remaining;
+        for (StructType *structure = structs; structure; structure = structure->next) {
+            if (structure->ordered)
+                continue;
+            Binding *field;
+            for (field = structure->fields; field; field = field->next) {
+                StructType *dependency = struct_for_type(field->type);
+                if (dependency && !dependency->ordered)
+                    break;
+            }
+            if (!field) {
+                structure->ordered = 1;
+                *tail = structure;
+                tail = &structure->layout_next;
+                remaining--;
+            }
+        }
+        if (remaining == before) {
+            for (StructType *structure = structs; structure; structure = structure->next) {
+                if (!structure->ordered) {
+                    locate(structure->name);
+                    fail("recursive inline struct '%s'", structure->name.text);
+                }
+            }
+        }
+    }
+}
+
+static int rooted_in_this(Expression *e) {
+    while (e && e->kind == FIELD)
+        e = e->left;
+    return e && e->kind == VARIABLE && equal(e->token.text, "this");
+}
+
+static StructType *receiver_path(StructType *owner, Expression *e) {
+    if (e->kind == VARIABLE && equal(e->token.text, "this"))
+        return owner;
+    if (e->kind == FIELD) {
+        StructType *parent = receiver_path(owner, e->left);
+        if (parent)
+            for (Binding *field = parent->fields; field; field = field->next)
+                if (equal(field->name, e->token.text))
+                    return struct_for_type(field->type);
+    }
+    return NULL;
+}
+
+static void scan_template(Expression *e) {
+    if (e->template_scanned)
+        return;
+    e->template_scanned = 1;
+    const char *cursor = e->token.text + 1;
+    const char *end = cursor + strlen(cursor) - 1;
+    Expression **tail = &e->arguments;
+    int saved_line = line;
+    while (cursor < end) {
+        if (*cursor == '\\' && cursor + 1 < end) {
+            cursor += 2;
+        } else if (cursor[0] == '$' && cursor[1] == '{') {
+            Parser parser = {.rest = cursor + 2, .line = e->token.line, .path = e->token.path,
+                             .unit = e->token.unit};
+            advance(&parser);
+            *tail = parse_expression(&parser, 1, 0);
+            if (!equal(parser.token.text, "}"))
+                fail("expected '}' after template expression");
+            tail = &(*tail)->next;
+            cursor = parser.rest;
+        } else {
+            cursor++;
+        }
+    }
+    line = saved_line;
+}
+
+static int expression_mutates(StructType *owner, Expression *e) {
+    if (!e)
+        return 0;
+    if (e->kind == METHOD) {
+        StructType *receiver = receiver_path(owner, e->left);
+        Function *method = receiver ? find_struct_method(receiver, e->token.text) : NULL;
+        if (method && method->mutates_receiver)
+            return 1;
+    }
+    if (e->kind == LITERAL && e->token.kind == TEMPLATE)
+        scan_template(e);
+    for (Expression *arg = e->arguments; arg; arg = arg->next)
+        if (expression_mutates(owner, arg))
+            return 1;
+    return expression_mutates(owner, e->left) || expression_mutates(owner, e->right);
+}
+
+static int body_mutates(StructType *owner, Statement *s) {
+    for (; s; s = s->next) {
+        if ((s->kind == ASSIGN && rooted_in_this(s->destination)) ||
+            expression_mutates(owner, s->destination) || expression_mutates(owner, s->value) ||
+            body_mutates(owner, s->body) || body_mutates(owner, s->alternative))
+            return 1;
+    }
+    return 0;
+}
+
+static void infer_struct_mutation(void) {
+    int changed;
+    do {
+        changed = 0;
+        for (StructType *structure = structs; structure; structure = structure->next)
+            for (Function *method = structure->methods; method; method = method->next)
+                if (!method->mutates_receiver && body_mutates(structure, method->body)) {
+                    method->mutates_receiver = 1;
+                    changed = 1;
+                }
+    } while (changed);
+}
+
+void validate_functions(int require_main) {
+    validate_structs();
+    infer_struct_mutation();
+    for (Class *class_type = classes; class_type; class_type = class_type->next) {
+        locate(class_type->name);
+        if (find_class(class_type->name) != class_type)
+            fail("duplicate class '%s'", class_type->name.text);
+        if (class_type->base_name.text) {
+            class_type->base = require_class(class_type->base_name);
+            if (class_type->base->interface_type)
+                fail("extends requires a base class");
+        }
+        for (InterfaceLink *link = class_type->interfaces; link; link = link->next) {
+            link->type = require_class(link->name);
+            locate(link->name);
+            if (!link->type->interface_type)
+                fail("implements requires an interface");
+            for (InterfaceLink *previous = class_type->interfaces; previous != link; previous = previous->next)
+                if (previous->type == link->type)
+                    fail("duplicate interface '%s'", link->name.text);
+        }
+        for (Binding *field = class_type->fields; field; field = field->next) {
+            field->declaring_class = class_type;
+            if (field->type == WEAK || field->type == EMBEDDED)
+                field->class_type = reference_class(field->class_name, field->list_type);
+            if (field->class_type && field->class_type->interface_type &&
+                field->type == EMBEDDED && !field->list_type)
+                fail("interface references must be weak");
+        }
+        for (Function *method = class_type->methods; method; method = method->next) {
+            locate(method->name);
+            if (find_own_method(class_type, method->name.text) != method)
+                fail("duplicate method '%s'", method->name.text);
+            for (Binding *field = class_type->fields; field; field = field->next)
+                if (equal(field->name, method->name.text))
+                    fail("method '%s' conflicts with a field", method->name.text);
+            validate_parameters(method);
+        }
+        if (class_type->constructor) {
+            locate(class_type->constructor->name);
+            validate_parameters(class_type->constructor);
+        }
+    }
+    order_classes();
+    for (Class *class_type = classes; class_type; class_type = class_type->next)
+        validate_inheritance(class_type);
+    for (Class *class_type = classes; class_type; class_type = class_type->next)
+        validate_contracts(class_type);
+    if (require_main && !find_function((Token){NAME, "main", 1, NULL}))
+        fail("a runnable program requires void main()");
+    for (Function *function = functions; function; function = function->next) {
+        locate(function->name);
+        if (equal(function->name.text, "print"))
+            fail("reserved function name '%s'", function->name.text);
+        if (find_function_with_arity(function->name, parameter_count(function)) != function)
+            fail("duplicate function '%s' with %u parameters", function->name.text,
+                 parameter_count(function));
+        if (equal(function->name.text, "main")) {
+            if (token_module(function->name) != entry_module)
+                fail("main may only be declared in the entry module");
+            if (function->type != VOID || function->parameters)
+                fail("entry point must be void main()");
+        }
+        validate_parameters(function);
+    }
+}

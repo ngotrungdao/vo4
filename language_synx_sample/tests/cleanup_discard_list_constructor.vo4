@@ -1,0 +1,32 @@
+class Box { List<embed Node> e_nodes; }
+class Child { string v_label; }
+
+class Node {
+    string v_label;
+    Child e_child;
+
+    constructor(int64 v_number, Box w_box) {
+        this.v_label = `node:${v_number}`;
+        this.e_child = new Child();
+        this.e_child?.v_label = `child:${v_number}`;
+        if (w_box != null) {
+            w_box?.e_nodes = null;
+        }
+    }
+}
+
+void main() {
+    Box s_box = new Box();
+    s_box.e_nodes = new List<embed Node>();
+    List<embed Node> w_nodes = s_box.e_nodes;
+    int64 v_index;
+    while (v_index < 5) {
+        w_nodes?.appendNew(v_index, null);
+        v_index = v_index + 1;
+    }
+    Node w_first = w_nodes?.[0];
+    print(w_first?.e_child?.v_label);
+    // The newly constructed subtree must be discarded if the list is gone.
+    w_nodes?.appendNew(5, s_box);
+    print(w_nodes == null && w_first == null);
+}

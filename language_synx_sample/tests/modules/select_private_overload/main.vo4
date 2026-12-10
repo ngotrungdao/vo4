@@ -1,0 +1,3 @@
+module select_private_overload;
+import geometry { scale };
+void main() { print(scale(1, 2, 3)); }

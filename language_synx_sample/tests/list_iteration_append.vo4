@@ -1,0 +1,11 @@
+class Item {
+    constructor(int64 v_number) { print(v_number); }
+}
+
+void main() {
+    List<embed Item> s_items = new List<embed Item>();
+    s_items.appendNew(1);
+    for (Item w_item in s_items) {
+        s_items.appendNew(2);
+    }
+}

@@ -1,0 +1,4 @@
+module select_collision;
+import geometry { rectangle };
+int64 rectangle() { return 0; }
+void main() {}

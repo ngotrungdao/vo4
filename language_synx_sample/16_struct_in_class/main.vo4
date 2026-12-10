@@ -1,0 +1,25 @@
+struct Điểm {
+    int64 v_x;
+    int64? v_y;
+}
+
+class ConTrỏ {
+    Điểm v_vị_trí;
+}
+
+void main() {
+    ConTrỏ w_con_trỏ;
+    {
+        ConTrỏ s_con_trỏ = new ConTrỏ();
+        w_con_trỏ = s_con_trỏ;
+        s_con_trỏ.v_vị_trí.v_x = 10;
+
+        Điểm v_bản_sao = w_con_trỏ?.v_vị_trí ?? Điểm(0, null);
+        v_bản_sao.v_x = 20;
+        print(`Trước khi thay: ${s_con_trỏ.v_vị_trí.v_x}`);
+
+        w_con_trỏ?.v_vị_trí = v_bản_sao;
+        print(`Sau khi thay: ${s_con_trỏ.v_vị_trí.v_x}`);
+    }
+    print(`Sau khi hết phạm vi: ${w_con_trỏ?.v_vị_trí == null}`);
+}

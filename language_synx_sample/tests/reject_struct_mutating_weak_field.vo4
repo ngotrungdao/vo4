@@ -1,0 +1,10 @@
+struct Point {
+    int64 v_x;
+    void bump() { this.v_x = 2; }
+}
+class Holder { Point v_point; }
+
+void main() {
+    Holder w_holder;
+    w_holder?.v_point.bump();
+}

@@ -1,0 +1,3 @@
+interface Speaker { void speak(); }
+class Dog implements Speaker { protected void speak() {} }
+void main() {}

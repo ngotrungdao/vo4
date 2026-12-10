@@ -1,0 +1,16 @@
+class Box { Node e_node; }
+
+void clear(Box w_box) {
+    w_box?.e_node = null;
+}
+
+class Node {
+    string v_name;
+
+    string name(Box w_box) {
+        clear(w_box);
+        return this?.v_name;
+    }
+}
+
+void main() {}

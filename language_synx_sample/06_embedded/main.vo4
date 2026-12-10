@@ -1,0 +1,30 @@
+class Nút {
+    int64 v_giá_trị;
+    Nút e_con;
+}
+
+void main() {
+    Nút w_con;
+    Nút w_cháu;
+    {
+        Nút s_gốc = new Nút();
+        print(s_gốc.e_con == null);
+        s_gốc.e_con = new Nút();
+        s_gốc.e_con?.v_giá_trị = 10;
+        s_gốc.e_con?.e_con = new Nút();
+        s_gốc.e_con?.e_con?.v_giá_trị = 20;
+        w_con = s_gốc.e_con;
+        w_cháu = w_con?.e_con;
+        print(`Con: ${w_con?.v_giá_trị}, cháu: ${w_cháu?.v_giá_trị}`);
+
+        s_gốc.e_con = new Nút();
+        print(`Sau khi thay con: ${w_con?.v_giá_trị}, ${w_cháu?.v_giá_trị}`);
+        w_con = s_gốc.e_con;
+        s_gốc.e_con = null;
+        print(`Sau khi xóa con: ${w_con == null}`);
+
+        s_gốc.e_con = new Nút();
+        w_con = s_gốc.e_con;
+    }
+    print(`Sau khi gốc hết phạm vi: ${w_con == null}`);
+}

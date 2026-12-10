@@ -1,0 +1,8 @@
+class Node {
+    void _update() {}
+}
+
+void main() {
+    Node s_node = new Node();
+    s_node._update();
+}

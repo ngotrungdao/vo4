@@ -1,0 +1,7 @@
+class Node {
+    constructor() {
+        Node w_self = this;
+    }
+}
+
+void main() {}

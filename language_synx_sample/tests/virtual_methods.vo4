@@ -1,0 +1,58 @@
+class Leaf extends Dog {}
+class Holder { Leaf e_leaf; }
+
+class Animal {
+    protected string v_name;
+
+    protected virtual string label(string v_suffix) {
+        return `base:${this?.v_name}:${v_suffix}`;
+    }
+
+    virtual void set_name(string v_name, Animal w_source) {
+        this?.v_name = v_name;
+    }
+
+    string describe(string v_suffix) {
+        return this?.label(v_suffix) ?? "expired";
+    }
+}
+
+class Dog extends Animal {
+    protected override string label(string v_suffix) {
+        return `dog:${this?.v_name}:${v_suffix}`;
+    }
+
+    override void set_name(string v_name, Animal w_source) {
+        this?.v_name = `${w_source?.describe("source")}:${v_name}`;
+    }
+}
+
+class Cat extends Animal {
+    protected override string label(string v_suffix) {
+        return `cat:${v_suffix}`;
+    }
+}
+
+string clear_leaf(Holder w_holder) {
+    w_holder?.e_leaf = null;
+    return `discard:${1}`;
+}
+
+void main() {
+    Animal s_base = new Animal();
+    s_base.set_name("Rex", null);
+    Leaf s_leaf = new Leaf();
+    Animal w_view = s_leaf;
+    w_view?.set_name("Dot", s_base);
+    print(s_base.describe("live"));
+    print(w_view?.describe("weak"));
+    Cat s_cat = new Cat();
+    w_view = s_cat;
+    print(w_view?.describe("sibling"));
+
+    Holder s_holder = new Holder();
+    s_holder.e_leaf = new Leaf();
+    w_view = s_holder.e_leaf;
+    w_view?.set_name(clear_leaf(s_holder), s_base);
+    print(w_view?.describe("gone") ?? "expired");
+}

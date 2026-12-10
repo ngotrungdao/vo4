@@ -1,0 +1,42 @@
+interface CóTên {
+    string tên();
+}
+
+interface CóÂmThanh {
+    string âm_thanh();
+}
+
+abstract class ĐộngVật implements CóTên, CóÂmThanh {
+    protected string v_tên;
+
+    constructor(string v_tên) {
+        this.v_tên = v_tên;
+    }
+
+    string tên() {
+        return this?.v_tên;
+    }
+
+    abstract string âm_thanh();
+}
+
+class ConChó extends ĐộngVật {
+    constructor(string v_tên) {
+        super(v_tên);
+    }
+
+    override string âm_thanh() {
+        return "Gâu!";
+    }
+}
+
+void main() {
+    CóÂmThanh w_âm_thanh;
+    {
+        ConChó s_chó = new ConChó("Mực");
+        CóTên w_tên = s_chó;
+        w_âm_thanh = s_chó;
+        print(`${w_tên?.tên()} nói ${w_âm_thanh?.âm_thanh()}`);
+    }
+    print(w_âm_thanh == null);
+}

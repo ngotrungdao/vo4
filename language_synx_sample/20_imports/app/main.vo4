@@ -1,0 +1,15 @@
+module app;
+import geometry as geo;
+import geometry { Point, Rectangle, rectangle_area };
+
+void main() {
+    Point v_point = Point(9);
+    geo.Point v_other = geo.Point(10);
+    print(v_point.v_x + v_other.v_x);
+    print(geo.rectangle_area(2, 3));
+    print(rectangle_area(6, 7));
+    geo.Rectangle s_qualified = new geo.Rectangle(3, 4);
+    Rectangle s_selected = new Rectangle(4, 5);
+    print(s_qualified.area());
+    print(s_selected.area());
+}

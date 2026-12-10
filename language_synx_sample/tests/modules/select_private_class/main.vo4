@@ -1,0 +1,4 @@
+module select_private_class;
+import geometry { _PrivateCounter };
+
+void main() {}

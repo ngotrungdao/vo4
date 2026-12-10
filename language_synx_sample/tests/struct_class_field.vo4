@@ -1,0 +1,25 @@
+class Holder {
+    Point v_point;
+
+    Point point() {
+        return this?.v_point;
+    }
+}
+
+struct Point { int64 v_x; }
+
+void main() {
+    Holder w_holder;
+    {
+        Holder s_holder = new Holder();
+        w_holder = s_holder;
+        s_holder.v_point.v_x = 6;
+        Point v_copy = w_holder?.point() ?? Point(0);
+        v_copy.v_x = 7;
+        print(s_holder.v_point.v_x);
+        w_holder?.v_point = v_copy;
+        Point v_updated = w_holder?.v_point ?? Point(0);
+        print(v_updated.v_x);
+    }
+    print(w_holder?.v_point == null);
+}

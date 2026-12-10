@@ -1,0 +1,6 @@
+class Node {
+    int64 v_value;
+    void update() { this.v_value = 7; }
+}
+
+void main() {}

@@ -1,0 +1,5 @@
+class Base { protected virtual void update() {} }
+void main() {
+    Base s_object = new Base();
+    s_object.update();
+}

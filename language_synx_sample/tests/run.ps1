@@ -1,0 +1,247 @@
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$compiler = Join-Path $root 'transpiler/dist/executable/vo4c.exe'
+$tcc = Join-Path $root 'transpiler/dist/executable/tcc/tcc.exe'
+$scratch = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("vo4-tests-" + [guid]::NewGuid()))
+$scratchPath = $scratch.FullName
+$probeFiles = @()
+
+function Invoke-Captured($path, $arguments) {
+    # Windows PowerShell 5.1 represents redirected native stderr as error records.
+    $ErrorActionPreference = 'Continue'
+    $output = & $path @arguments 2>&1
+    return @{ Status = $LASTEXITCODE; Text = ($output -join "`n") }
+}
+
+function Invoke-CheckedProgram($path, $arguments, $expectedStatus, $expectedText, [switch]$Unordered) {
+    $result = Invoke-Captured $path $arguments
+    $actual = $result.Text
+    if ($Unordered) {
+        $actual = ($actual -split "`n" | Sort-Object) -join "`n"
+        $expectedText = ($expectedText -split "`n" | Sort-Object) -join "`n"
+    }
+    if ($result.Status -ne $expectedStatus -or $actual -cne $expectedText) {
+        throw "Unexpected status or output for $path ($($result.Status)): $($result.Text)"
+    }
+}
+
+$previousEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+    Push-Location $scratchPath
+    try {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'allocation_probe.c') -Destination 'probe.c'
+        $cases = @(
+            @{ Name = 'weak_lifetime'; Status = 0; Output = "10`n10`nnull`ntrue`n99`n10" },
+            @{ Name = 'weak_scope_release'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 2 },
+            @{ Name = 'weak_scope_live_owner'; Status = 0; Output = "42`n42`n42"; OnlyOwnerBeforeSecondWeak = $true },
+            @{ Name = 'weak_cleanup'; Status = 0; Output = "true`ntrue`n2`ntrue`n3`n0" },
+            @{ Name = 'embedded_lifetime'; Status = 0; Output = "true`n7`ntrue`n12`ntrue`ntrue`ntrue" },
+            @{ Name = 'embedded_list'; Status = 0; Output = "41`ntrue`n42`ntrue`ntrue`ntrue" },
+            @{ Name = 'list_iteration'; Status = 0; Output = "5`n7`n5`n7`ntrue`n5`ntrue" },
+            @{ Name = 'list_iteration_mutation'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
+            @{ Name = 'list_iteration_append'; Status = 1; Output = "1`nVO4 cannot structurally modify a list during iteration"; Unordered = $true },
+            @{ Name = 'value_lists'; Status = 0; Output = "9`n7`n9`n9`nmissing`nnone`nentry:7`nentry:7`nname:1`nchanged:2`nexpired`nexpired" },
+            @{ Name = 'weak_lists'; Status = 0; Output = "4`ntrue`n8`n8`n3`n8`n8`n1`n8" },
+            @{ Name = 'string_values'; Status = 0; Output = "true`nold:5|new:7`nold:5`nnew:7`ngone`n1234567890123456789012345678901old:5true`nfalse" },
+            @{ Name = 'string_fault'; Status = 1; Output = 'VO4 integer arithmetic error' },
+            @{ Name = 'string_operations'; Status = 0; Output = (@(("Ch{0}o B{1}nh" -f [char]0xe0, [char]0xec), 'true', 'true', 'true', 'false', '5', '4', '2', '4', '1', 'true', 'true', 'true', '0', '0', 'Hello', 'true', 'bba', ("|B|{0}|n|h|" -f [char]0xec), 'x', 'keep', 'trim', '117', ("Ch{0}o B{1}nh!!!" -f [char]0xe0, [char]0xec), 'true', 'true', '4') -join "`n") },
+            @{ Name = 'string_queries'; Status = 0; Output = "true`ntrue`ntrue`n5`n4"; NoAllocations = $true },
+            @{ Name = 'class_methods'; Status = 0; Output = "node:5`nchild:7`ntrue`nskipped`nrevalidated" },
+            @{ Name = 'method_fault'; Status = 1; Output = 'VO4 integer arithmetic error' },
+            @{ Name = 'constructors'; Status = 0; Output = "dog:root`ndog:child`ntrue`ndog:new`ntrue`ndog:child" },
+            @{ Name = 'constructor_fault'; Status = 1; Output = "dog:1`nVO4 integer arithmetic error"; Unordered = $true },
+            @{ Name = 'inheritance'; Status = 0; Output = "8`nbase:3`nleaf:3`nchild:4`ntrue" },
+            @{ Name = 'inheritance_fault'; Status = 1; Output = "derived:base:ok`nVO4 integer arithmetic error"; Unordered = $true },
+            @{ Name = 'virtual_methods'; Status = 0; Output = "base:Rex:live`ndog:base:Rex:source:Dot:weak`ncat:sibling`nexpired" },
+            @{ Name = 'abstract_interfaces'; Status = 0; Output = "P:2`nP:2`npup:P:2:base`npup:P:2:argument`nskipped`ntrue`nplain:argument" },
+            @{ Name = 'receiver_lifetime'; Status = 0; Output = "node:4`n5`nnode:4`nexpired`ntrue" },
+            @{ Name = 'nullable_values'; Status = 0; Output = "true`ntrue`n9`nfalse`n2.5`n1.5`ntrue`ntrue`ntrue`nname:4`nname:4`ntrue`ntrue`nentry:5`n0`ntrue`nexpired" },
+            @{ Name = 'nullable_string_fault'; Status = 1; Output = 'VO4 integer arithmetic error' },
+            @{ Name = 'struct_values'; Status = 0; Output = "true`ntrue`ntrue`n7`n4`ntrue`ntrue`ntrue`n1"; NoAllocations = $true },
+            @{ Name = 'struct_class_field'; Status = 0; Output = "6`n7`ntrue" },
+            @{ Name = 'struct_methods'; Status = 0; Output = "0`n12`n10`n12`ntrue`n7"; NoAllocations = $true },
+            @{ Name = 'struct_method_snapshot'; Status = 0; Output = "6`n52" },
+            @{ Name = 'struct_constructor_fault'; Status = 1; Output = 'VO4 integer arithmetic error' },
+            @{ Name = 'multifile'; Sources = @('multifile/main.vo4', 'multifile/library.vo4'); Status = 0; Output = "4`n9`n4`n3`n2`n123`ntrue`nfalse`n10`n10" },
+            @{ Name = 'modules'; Sources = @('modules/app/main.vo4'); Status = 0; Output = "42`n11`n20`n9`n42`nvalue:8" },
+            @{ Name = 'import_styles'; Sources = @('modules/import_styles/main.vo4'); Status = 0; Output = "19`n42`n42`n8`nvalue:10`n30" },
+            @{ Name = 'recursive_cleanup'; Status = 1; Output = 'VO4 integer arithmetic error' },
+            @{ Name = 'list_bounds_fault'; Status = 1; Output = 'VO4 list index out of bounds' },
+            @{ Name = 'weak_fault'; Status = 1; Output = 'VO4 integer arithmetic error' }
+            @{ Name = 'cleanup_discard_weak_rhs'; Status = 0; Output = "true`n17" },
+            @{ Name = 'cleanup_discard_list_constructor'; Status = 0; Output = "child:0`ntrue" }
+        )
+        foreach ($case in $cases) {
+            $files = if ($case.Sources) { $case.Sources } else { $case.Name + '.vo4' }
+            $sources = @($files | ForEach-Object { Join-Path $PSScriptRoot $_ })
+            & $compiler --emit-c @sources program.c
+            if ($LASTEXITCODE) { throw "VO4 compilation failed for $($case.Name)" }
+            $defines = @()
+            if ($case.EmptyBeforeCallocAfter) {
+                $defines += "-DEXPECT_EMPTY_BEFORE_CALLOC_AFTER=$($case.EmptyBeforeCallocAfter)"
+            }
+            if ($case.OnlyOwnerBeforeSecondWeak) {
+                $defines += '-DEXPECT_ONLY_OWNER_BEFORE_SECOND_WEAK'
+            }
+            $probeName = "probe-$($case.Name).exe"
+            $probePath = Join-Path $scratchPath $probeName
+            $probeFiles += $probeName
+            & $tcc '-Wl,--dynamicbase' @defines -o $probeName probe.c
+            if ($LASTEXITCODE) { throw "Allocation probe build failed for $($case.Name)" }
+            Invoke-CheckedProgram $probePath @() $case.Status $case.Output -Unordered:([bool]$case.Unordered)
+
+            if ($case.Status -eq 0) {
+                for ($failure = 1; $failure -le 64; $failure++) {
+                    $result = Invoke-Captured $probePath @($failure)
+                    if ($result.Status -eq 0) { break }
+                    if ($result.Status -ne 1 -or $result.Text -notmatch '(?m)^VO4 ((embedded )?object allocation|embedded list allocation|weak handle acquisition|string allocation) failed$') {
+                        throw "Unexpected result injecting allocation failure $failure into $($case.Name): $($result.Text)"
+                    }
+                }
+                if ($failure -gt 64) { throw "Allocation sweep exceeded its limit for $($case.Name)" }
+                if ($case.NoAllocations -and $failure -ne 1) { throw "Unexpected allocation in $($case.Name)" }
+                Write-Output "PASS $($case.Name), including $($failure - 1) allocation failures"
+            } else {
+                Write-Output "PASS $($case.Name)"
+            }
+        }
+
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'embedded_probe.h') -Destination 'embedded_probe.h'
+        $probeFiles += 'embedded-probe.exe'
+        & $tcc '-Wl,--dynamicbase' -DEMBEDDED_PROBE -o embedded-probe.exe probe.c
+        if ($LASTEXITCODE) { throw 'Embedded runtime probe build failed' }
+        Invoke-CheckedProgram '.\embedded-probe.exe' @() 0 ''
+        Write-Output 'PASS embedded growth, rollback, invalidation, and cleanup'
+
+        $compilerSource = Join-Path $root 'transpiler/dist/src'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'compiler_cleanup_probe.h') -Destination 'compiler_cleanup_probe.h'
+        $units = 'lexer.c', 'parser.c', 'sema.c', 'emit_c.c' | ForEach-Object { Join-Path $compilerSource $_ }
+        $probeFiles += 'compiler-probe.exe'
+        & $tcc '-Wl,--dynamicbase' -DCOMPILER_PROBE -I $compilerSource -o compiler-probe.exe probe.c @units
+        if ($LASTEXITCODE) { throw 'Compiler cleanup probe build failed' }
+        $inputs = 'struct_class_field', 'reject_cleanup_unterminated', 'reject_struct_recursive', 'reject_receiver_after_call' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @inputs
+        if ($LASTEXITCODE) { throw "Compiler cleanup probe failed ($LASTEXITCODE)" }
+
+        $rejections = @{
+            reject_nullable_string_method = 'expected non-null string, got nullable string'
+            reject_string_method_arity = "string method 'replaceAll' expects 2 argument(s)"
+            reject_weak_list_element = "expected weak reference to 'Item', got 'Other'"
+            reject_value_list_element = 'expected int64, got string'
+            reject_list_iteration_type = 'for-in binding must match the list element type'
+            reject_list_iteration_prefix = 'for-in element requires a matching v_ or w_ binding'
+            reject_weak_dot = "use '?.' for weak field access"
+            reject_weak_type = ("expected weak reference to 'Ch{0}', got 'M{1}o'" -f [char]0xF3, [char]0xE8)
+            reject_nullable = 'expected non-null int64, got nullable int64'
+            reject_owner_reassignment = ("cannot reassign strong owner 's_n{0}t'" -f [char]0xFA)
+            reject_embedded_transfer = "embedded field 'e_child' requires new Node() or null"
+            reject_embedded_dot = "use '?.' for embedded field access"
+            reject_list_index_assignment = 'embedded list elements cannot be assigned'
+            reject_this_dot = "use '?.' for weak field access"
+            reject_private_method = "method '_update' is private"
+            reject_nullable_method = 'expected non-null int64, got nullable int64'
+            reject_constructor_this_escape = "constructor 'this' cannot escape"
+            reject_constructor_method = "constructor 'this' cannot call instance methods"
+            reject_constructor_arity = "too few arguments to 'constructor'"
+            reject_constructor_weak_this = "use '.' for strong field access"
+            reject_inheritance_cycle = 'inheritance cycle'
+            reject_late_super = 'super(...) must be the first statement of a derived constructor'
+            reject_missing_super_arguments = 'derived constructor must call super(...) with arguments'
+            reject_inherited_private = "field '_v_secret' is private"
+            reject_protected_field = "field 'v_secret' is protected"
+            reject_protected_method = "method 'update' is protected"
+            reject_nonvirtual_override = "method 'value' has no virtual base method to override"
+            reject_override_signature = "override 'value' must match the base signature"
+            reject_override_visibility = "override 'update' must preserve base visibility"
+            reject_missing_override = 'virtual overrides require override'
+            reject_abstract_new = "cannot construct abstract class 'Animal'"
+            reject_missing_abstract_override = "class 'Dog' must implement abstract method 'speak'"
+            reject_missing_interface_method = "class 'Dog' must implement 'Speaker.speak'"
+            reject_interface_signature = "method 'speak' must be public and match interface 'Speaker'"
+            reject_interface_protected = "method 'speak' must be public and match interface 'Speaker'"
+            reject_interface_new = "cannot construct interface 'Speaker'"
+            reject_structural_interface = "expected weak reference to 'Speaker', got 'Dog'"
+            reject_receiver_after_call = 'expected non-null string, got nullable string'
+            reject_receiver_after_branch = 'expected non-null string, got nullable string'
+            reject_nullable_unwrap = 'expected non-null int64, got nullable int64'
+            reject_nullable_prefix = "value name 'w_text' requires v_ or _v_"
+            reject_struct_weak_reference = "struct 'Point' is a value and cannot be used as an object reference"
+            reject_struct_weak_field = "struct field 'w_node' requires a primitive, nullable primitive, or struct value"
+            reject_struct_string_field = "struct field 'v_name' requires a primitive, nullable primitive, or struct value"
+            reject_struct_recursive = 'recursive inline struct'
+            reject_struct_temporary_write = 'struct field assignment requires a mutable local'
+            reject_struct_this_escape = "struct 'this' cannot escape"
+            reject_struct_mutating_temporary = 'struct field assignment requires a mutable local'
+            reject_struct_mutating_weak_field = 'struct field assignment requires a mutable local'
+            reject_struct_custom_constructor_arity = "too many arguments to 'constructor'"
+            reject_cleanup_unterminated = 'unterminated block comment'
+            reject_duplicate_arity = "duplicate function 'choose' with 1 parameters"
+            reject_unknown_named_argument = "unknown named argument 'v_other' to 'score'"
+            reject_duplicate_named_argument = "duplicate argument 'v_points' to 'score'"
+            reject_missing_named_argument = "missing named argument 'v_points' to 'score'"
+        }
+        foreach ($name in $rejections.Keys) {
+            $source = Join-Path $PSScriptRoot ($name + '.vo4')
+            $result = Invoke-Captured $compiler @('--emit-c', $source, 'rejected.c')
+            if ($result.Status -ne 1 -or !$result.Text.Contains($rejections[$name]) -or (Test-Path -LiteralPath rejected.c)) {
+                throw "Unexpected result for ${name}: $($result.Text)"
+            }
+            Write-Output "PASS $name"
+        }
+        $badLibrary = Join-Path $PSScriptRoot 'multifile/bad_library.vo4'
+        $goodFile = Join-Path $PSScriptRoot '../01_hello/main.vo4'
+        $result = Invoke-Captured $compiler @('--emit-c', $goodFile, $badLibrary, 'rejected.c')
+        if ($result.Status -ne 1 -or !$result.Text.Contains("${badLibrary}:2:") -or
+            (Test-Path -LiteralPath rejected.c)) {
+            throw "Unexpected multi-file diagnostic: $($result.Text)"
+        }
+        Write-Output 'PASS multi-file diagnostics identify the source file'
+
+        $moduleRejections = @{
+            private_app = "'geometry._multiply' is private to module 'geometry'"
+            internal_app = "'geometry.internal_number' is private to module 'geometry'"
+            private_type_app = "'geometry._Hidden' is private to module 'geometry'"
+            cycle_a = 'circular import'
+            missing_app = "could not load module 'unknown_module'"
+            unqualified_app = "unknown callable function 'scale'"
+            private_export = "private name '_secret' cannot be public"
+            alias_private = "'geometry._multiply' is private to module 'geometry'"
+            select_private = "'geometry._multiply' is private to module 'geometry'"
+            select_private_class = "'geometry._PrivateCounter' is private to module 'geometry'"
+            select_internal = "'geometry.internal_number' is private to module 'geometry'"
+            select_unknown = "module 'geometry' has no declaration 'Missing'"
+            select_collision = "imported name 'rectangle' conflicts with a declaration in module 'select_collision'"
+            duplicate_alias = "duplicate import binding 'geo'"
+            duplicate_selection = "duplicate import binding 'Point'"
+            alias_original = "module 'geometry' is not imported in this file"
+            select_unlisted = "unknown callable function 'scale'"
+            select_file_local = "unknown callable function 'scale'"
+            select_wildcard = 'unexpected source byte 0x2a'
+            select_private_overload = "'geometry.scale' is private to module 'geometry'"
+        }
+        foreach ($name in $moduleRejections.Keys) {
+            $source = Join-Path $PSScriptRoot "modules/$name/main.vo4"
+            $result = Invoke-Captured $compiler @('--emit-c', $source, 'rejected.c')
+            if ($result.Status -ne 1 -or !$result.Text.Contains($moduleRejections[$name]) -or
+                (Test-Path -LiteralPath rejected.c)) {
+                throw "Unexpected module diagnostic for ${name}: $($result.Text)"
+            }
+            Write-Output "PASS module rejection $name"
+        }
+    } finally {
+        Pop-Location
+    }
+} finally {
+    [Console]::OutputEncoding = $previousEncoding
+    # Remove only the files this script creates inside its unique temporary directory.
+    foreach ($name in @('probe.c', 'program.c', 'rejected.c', 'embedded_probe.h',
+        'compiler_cleanup_probe.h', 'compiler-output.c', 'compiler-diagnostics.txt') + $probeFiles) {
+        $artifact = Join-Path $scratchPath $name
+        if (Test-Path -LiteralPath $artifact) { Remove-Item -LiteralPath $artifact }
+    }
+    Remove-Item -LiteralPath $scratchPath
+}

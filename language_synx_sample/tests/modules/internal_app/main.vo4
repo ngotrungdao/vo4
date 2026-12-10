@@ -1,0 +1,4 @@
+module internal_app;
+import geometry;
+
+void main() { print(geometry.internal_number()); }

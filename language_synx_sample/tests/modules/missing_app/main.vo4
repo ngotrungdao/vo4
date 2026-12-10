@@ -1,0 +1,4 @@
+module missing_app;
+import unknown_module;
+
+void main() {}

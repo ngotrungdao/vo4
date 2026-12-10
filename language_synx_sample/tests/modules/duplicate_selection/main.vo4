@@ -1,0 +1,4 @@
+module duplicate_selection;
+import geometry as Point;
+import geometry { Point };
+void main() {}

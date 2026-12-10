@@ -1,0 +1,54 @@
+interface Named { string name(); }
+interface Speaker { string speak(string v_suffix); }
+interface Tag { string name(); }
+
+abstract class Animal implements Named, Speaker {
+    protected string v_name;
+    constructor(string v_name) { this.v_name = v_name; }
+    string name() { return this?.v_name ?? ""; }
+    abstract string speak(string v_suffix);
+}
+
+class Dog extends Animal implements Tag {
+    constructor(string v_name) { super(v_name); }
+    override string speak(string v_suffix) { return `dog:${this?.v_name}:${v_suffix}`; }
+}
+
+class Pup extends Dog {
+    constructor(string v_name) { super(v_name); }
+    override string speak(string v_suffix) { return `pup:${this?.v_name}:${v_suffix}`; }
+}
+
+class Plain implements Speaker {
+    string speak(string v_suffix) { return `plain:${v_suffix}`; }
+}
+
+class Holder {
+    Speaker w_speaker;
+    Pup e_pup;
+}
+
+string suffix_after_destroy(Holder w_holder) {
+    w_holder?.e_pup = null;
+    return `unused:${1}`;
+}
+
+string talk(Speaker w_speaker) { return w_speaker?.speak("argument") ?? "expired"; }
+
+void main() {
+    Holder s_holder = new Holder();
+    s_holder.e_pup = new Pup(`P:${2}`);
+    Animal w_animal = s_holder.e_pup;
+    Named w_named = w_animal;
+    Tag w_tag = s_holder.e_pup;
+    Speaker w_sound = s_holder.e_pup;
+    s_holder.w_speaker = w_sound;
+    print(w_named?.name());
+    print(w_tag?.name());
+    print(w_animal?.speak("base"));
+    print(talk(s_holder.w_speaker));
+    print(w_sound?.speak(suffix_after_destroy(s_holder)) ?? "skipped");
+    print(w_animal == null && w_named == null && w_tag == null && w_sound == null);
+    Plain s_plain = new Plain();
+    print(talk(s_plain));
+}

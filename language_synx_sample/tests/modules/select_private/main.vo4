@@ -1,0 +1,3 @@
+module select_private;
+import geometry { _multiply };
+void main() {}

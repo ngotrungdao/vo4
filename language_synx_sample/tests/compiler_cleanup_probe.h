@@ -1,0 +1,42 @@
+static int run_generation(const char *path, int expected, unsigned failure) {
+    char source[4096];
+    FILE *input = fopen(path, "rb");
+    if (!input)
+        return 0;
+    size_t size = fread(source, 1, sizeof(source), input);
+    int readable = size < sizeof(source) && !ferror(input);
+    fclose(input);
+    if (!readable)
+        return 0;
+    source[size] = '\0';
+
+    FILE *output = fopen("compiler-output.c", "w+b");
+    if (!output)
+        return 0;
+    attempts = 0;
+    fail_at = failure;
+    int result = vo4_generate(path, source, output, 1);
+    int closed = fclose(output);
+    return !closed && result == expected && !live_count;
+}
+
+static int probe_compiler(int argc, char **argv) {
+    if (argc < 3 || !freopen("compiler-diagnostics.txt", "w", stderr))
+        return 90;
+    if (!run_generation(argv[1], 1, 0))
+        return 91;
+    unsigned allocation_count = attempts;
+    for (int i = 2; i < argc; ++i)
+        if (!run_generation(argv[i], 0, 0) || !run_generation(argv[1], 1, 0))
+            return 92;
+    for (unsigned failure = 1; failure <= allocation_count; ++failure) {
+        if (!run_generation(argv[1], 0, failure) || attempts != failure) {
+            printf("arena cleanup failed at allocation %u\n", failure);
+            return 93;
+        }
+    }
+    if (!run_generation(argv[1], 1, 0))
+        return 94;
+    printf("PASS compiler arena cleanup after diagnostics and %u allocation failures\n", allocation_count);
+    return 0;
+}

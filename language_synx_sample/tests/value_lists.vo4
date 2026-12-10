@@ -1,0 +1,58 @@
+struct Point { int64 v_x; }
+class Store { List<string> e_names; }
+
+int64 reset(Store w_store) {
+    w_store?.e_names = null;
+    return 0;
+}
+
+string expire(Store w_store) {
+    w_store?.e_names = null;
+    return `discarded:${42}`;
+}
+
+void main() {
+    List<int64> s_numbers = new List<int64>();
+    s_numbers.add(2);
+    s_numbers.add(3);
+    s_numbers[1] = 7;
+    int64 v_sum = 0;
+    for (int64 v_number in s_numbers) {
+        v_sum = v_sum + v_number;
+    }
+    print(v_sum);
+    s_numbers.removeAt(0);
+    print(s_numbers[0]);
+
+    List<Point> s_points = new List<Point>();
+    s_points.add(Point(9));
+    print(s_points[0].v_x);
+    for (Point v_point in s_points) {
+        print(v_point.v_x);
+    }
+
+    List<string?> s_optional = new List<string?>();
+    s_optional.add(null);
+    s_optional.add(`entry:${7}`);
+    print(s_optional[0] ?? "missing");
+    for (string? v_entry in s_optional) {
+        print(v_entry ?? "none");
+    }
+    s_optional[1] = s_optional[1];
+    print(s_optional[1]);
+
+    Store s_store = new Store();
+    s_store.e_names = new List<string>();
+    List<string> w_names = s_store.e_names;
+    w_names?.add(`name:${1}`);
+    string v_saved = w_names?.[0] ?? "absent";
+    w_names?.[0] = `changed:${2}`;
+    print(v_saved);
+    print(w_names?.[0]);
+    w_names?.[0] = expire(s_store);
+    print(w_names?.[0] ?? "expired");
+
+    s_store.e_names = new List<string>();
+    s_store.e_names?.add("another");
+    print(s_store.e_names?.[reset(s_store)] ?? "expired");
+}

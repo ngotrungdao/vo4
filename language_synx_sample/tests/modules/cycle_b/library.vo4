@@ -1,0 +1,4 @@
+module cycle_b;
+import cycle_a;
+
+public void visit() {}

@@ -1,0 +1,8 @@
+void main() {
+    string v_text = "Bình";
+    print(v_text.contains("ì"));
+    print(v_text.startsWith("B"));
+    print(v_text.endsWith("nh"));
+    print(v_text.byteLength());
+    print(v_text.codePointCount());
+}

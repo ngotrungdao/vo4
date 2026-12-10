@@ -1,0 +1,32 @@
+class Nút {
+    int64 v_giá_trị;
+    Nút w_kế;
+}
+
+int64 đặt_lại(Nút w_nút) {
+    w_nút = null;
+    return w_nút?.v_giá_trị ?? 99;
+}
+
+void main() {
+    Nút w_hết_hạn;
+    Nút s_ngoài = new Nút();
+    s_ngoài.v_giá_trị = 10;
+    s_ngoài.w_kế = s_ngoài;
+    print(s_ngoài.w_kế?.v_giá_trị);
+    {
+        Nút s_trong = new Nút();
+        s_trong.v_giá_trị = 20;
+        s_ngoài.w_kế = s_trong;
+        s_trong.w_kế = s_ngoài;
+        w_hết_hạn = s_trong;
+        s_ngoài.w_kế = s_ngoài.w_kế;
+        print(s_ngoài.w_kế?.w_kế?.v_giá_trị);
+    }
+    print(s_ngoài.w_kế?.w_kế?.v_giá_trị);
+    print(w_hết_hạn == null);
+    w_hết_hạn = s_ngoài;
+    print(đặt_lại(w_hết_hạn));
+    print(w_hết_hạn?.v_giá_trị);
+    // Both local weak handles and any remaining field handles are released automatically.
+}

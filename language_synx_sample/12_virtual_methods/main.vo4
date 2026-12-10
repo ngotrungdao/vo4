@@ -1,0 +1,34 @@
+class ĐộngVật {
+    protected string v_tên;
+
+    constructor(string v_tên) {
+        this.v_tên = v_tên;
+    }
+
+    virtual string mô_tả() {
+        return this?.v_tên ?? "";
+    }
+}
+
+class ConChó extends ĐộngVật {
+    int64 _v_tuổi;
+
+    constructor(string v_tên, int64 v_tuổi) {
+        super(v_tên);
+        this._v_tuổi = v_tuổi;
+    }
+
+    override string mô_tả() {
+        return `${this?.v_tên}, ${this?._v_tuổi} tuổi`;
+    }
+}
+
+void main() {
+    ĐộngVật w_động_vật;
+    {
+        ConChó s_chó = new ConChó("Mực", 3);
+        w_động_vật = s_chó;
+        print(w_động_vật?.mô_tả());
+    }
+    print(w_động_vật?.mô_tả() ?? "Đã hết phạm vi");
+}

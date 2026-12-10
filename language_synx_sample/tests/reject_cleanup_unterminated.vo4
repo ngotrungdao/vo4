@@ -1,0 +1,4 @@
+class Note { string v_text; }
+void main() {
+    Note s_note = new Note();
+    /* block comment intentionally has no closing delimiter

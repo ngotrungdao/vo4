@@ -1,0 +1,224 @@
+#include "compiler.h"
+#include "compiler_internal.h"
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Allocation {
+    struct Allocation *next;
+} Allocation;
+
+static Allocation *allocations;
+static jmp_buf recovery;
+static const char *source_path;
+int line;
+Function *functions;
+Class *classes;
+StructType *structs;
+Module *entry_module;
+static Module *modules;
+static SourceUnit *units;
+
+void locate(Token token) {
+    line = token.line;
+    if (token.path)
+        source_path = token.path;
+}
+
+void fail(const char *format, ...) {
+    va_list arguments;
+    fprintf(stderr, "%s:%d: ", source_path, line);
+    va_start(arguments, format);
+    vfprintf(stderr, format, arguments);
+    va_end(arguments);
+    fputc('\n', stderr);
+    longjmp(recovery, 1);
+}
+
+void *allocate(size_t bytes) {
+    Allocation *block;
+    if (bytes > SIZE_MAX - sizeof(*block))
+        fail("out of memory");
+    block = calloc(1, sizeof(*block) + bytes);
+    if (!block)
+        fail("out of memory");
+    block->next = allocations;
+    allocations = block;
+    return block + 1;
+}
+
+int equal(const char *a, const char *b) { return strcmp(a, b) == 0; }
+
+Module *module_named(Token name) {
+    for (Module *module = modules; module; module = module->next)
+        if (equal(module->name, name.text))
+            return module;
+    Module *module = allocate(sizeof(*module));
+    module->name = name.text;
+    module->first_use = name;
+    module->next = modules;
+    modules = module;
+    return module;
+}
+
+Module *imported_module(SourceUnit *unit, const char *name) {
+    for (ModuleImport *entry = unit ? unit->imports : NULL; entry; entry = entry->next)
+        if (entry->qualifier && equal(entry->qualifier, name))
+            return entry->module;
+    return NULL;
+}
+
+Module *selective_module(SourceUnit *unit, const char *name) {
+    for (ModuleImport *entry = unit ? unit->imports : NULL; entry; entry = entry->next)
+        for (ImportSelection *selection = entry->selections; selection; selection = selection->next)
+            if (equal(selection->name.text, name))
+                return entry->module;
+    return NULL;
+}
+
+Module *token_module(Token token) {
+    return token.qualified ? token.qualified : token.unit ? token.unit->module : entry_module;
+}
+
+void require_visible(Token use, int exported) {
+    if (exported && use.text[0] == '_') {
+        locate(use);
+        fail("private name '%s' cannot be public", use.text);
+    }
+    if (use.qualified && !exported) {
+        locate(use);
+        fail("'%s.%s' is private to module '%s'", use.qualified->name, use.text, use.qualified->name);
+    }
+}
+
+static void release_allocations(void) {
+    while (allocations) {
+        Allocation *block = allocations;
+        allocations = block->next;
+        free(block);
+    }
+}
+
+static void validate_directory(SourceUnit *unit) {
+    const char *begin = unit->path, *folder = begin, *end = begin;
+    for (const char *cursor = begin; *cursor; ++cursor) {
+        if (*cursor == '/' || *cursor == '\\') {
+            folder = end == begin ? begin : end + 1;
+            end = cursor;
+        }
+    }
+    size_t length = (size_t)(end - folder);
+    if (length != strlen(unit->module->name) || strncmp(folder, unit->module->name, length))
+        fail("module '%s' must match its source directory", unit->module->name);
+}
+
+static Module *parse_source(Vo4Source source, Module *expected, int check_directory) {
+    for (SourceUnit *unit = units; unit; unit = unit->next)
+        if (equal(unit->path, source.path)) {
+            if (expected && unit->module != expected) {
+                locate((Token){END, "", 1, source.path});
+                fail("expected module '%s', got '%s'", expected->name, unit->module->name);
+            }
+            return unit->module;
+        }
+    SourceUnit *unit = allocate(sizeof(*unit));
+    unit->path = source.path;
+    unit->next = units;
+    units = unit;
+    Parser parser = {.rest = source.text, .line = 1, .path = source.path, .unit = unit};
+    locate((Token){END, "", 1, source.path});
+    if (!valid_utf8((const unsigned char *)parser.rest))
+        fail("source must be valid UTF-8");
+    if (strncmp(parser.rest, "\xef\xbb\xbf", 3) == 0)
+        parser.rest += 3;
+    parse_program(&parser);
+    locate((Token){END, "", 1, source.path});
+    if (expected && unit->module != expected)
+        fail("expected module '%s', got '%s'", expected->name, unit->module->name);
+    if (check_directory && unit->module->name[0])
+        validate_directory(unit);
+    return unit->module;
+}
+
+static void check_import_cycles(void) {
+    int changed;
+    do {
+        changed = 0;
+        for (Module *module = modules; module; module = module->next) {
+            if (module->resolved)
+                continue;
+            int ready = 1;
+            for (SourceUnit *unit = units; unit && ready; unit = unit->next) {
+                if (unit->module == module)
+                    for (ModuleImport *edge = unit->imports; edge; edge = edge->next)
+                        if (!edge->module->resolved) {
+                            ready = 0;
+                            break;
+                        }
+            }
+            if (ready) {
+                module->resolved = 1;
+                changed = 1;
+            }
+        }
+    } while (changed);
+    for (Module *module = modules; module; module = module->next)
+        if (!module->resolved) {
+            locate(module->first_use);
+            fail("circular import involving module '%s'", module->name);
+        }
+}
+
+int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
+                         Vo4LoadModule load_module, void *context) {
+    source_path = count ? sources[0].path : "<input>";
+    functions = NULL;
+    classes = NULL;
+    structs = NULL;
+    modules = NULL;
+    units = NULL;
+    entry_module = NULL;
+    line = 1;
+    if (setjmp(recovery) != 0) {
+        release_allocations();
+        return 0;
+    }
+    if (!count)
+        fail("no input files");
+    for (size_t i = 0; i < count; i++)
+        entry_module = parse_source(sources[i], entry_module, load_module != NULL);
+    entry_module->loaded = !entry_module->name[0] || !load_module;
+    for (;;) {
+        Module *module = modules;
+        while (module && module->loaded)
+            module = module->next;
+        if (!module)
+            break;
+        const Vo4Source *files = NULL;
+        size_t file_count = 0;
+        if (!load_module || !load_module(context, module->name, &files, &file_count) || !file_count) {
+            locate(module->first_use);
+            fail("could not load module '%s'", module->name);
+        }
+        module->loaded = 1;
+        for (size_t i = 0; i < file_count; i++)
+            parse_source(files[i], module, 1);
+    }
+    check_import_cycles();
+    validate_selective_imports(units);
+    validate_functions(require_main);
+    emit_program(destination);
+    release_allocations();
+    return 1;
+}
+
+int vo4_generate_sources(const Vo4Source *sources, size_t count, FILE *output, int require_main) {
+    return vo4_generate_project(sources, count, output, require_main, NULL, NULL);
+}
+
+int vo4_generate(const char *path, const char *source, FILE *destination, int require_main) {
+    Vo4Source input = {path, source};
+    return vo4_generate_sources(&input, 1, destination, require_main);
+}

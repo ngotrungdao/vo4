@@ -1,0 +1,8 @@
+struct Point {
+    int64 v_x;
+    void bump() { this.v_x = 2; }
+}
+
+void main() {
+    Point(1).bump();
+}

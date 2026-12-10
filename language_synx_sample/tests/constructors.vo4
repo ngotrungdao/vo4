@@ -1,0 +1,38 @@
+class House { Dog e_dog; }
+class Village { House e_house; }
+
+class Dog {
+    string v_name;
+    Dog e_child;
+
+    constructor(string v_name, int64 v_depth, Village w_village) {
+        this.v_name = `dog:${v_name}`;
+        if (v_depth == 0) { return; }
+        this.e_child = new Dog("child", 0, null);
+        if (w_village != null) {
+            w_village?.e_house = null;
+        }
+    }
+}
+
+void main() {
+    Dog s_root = new Dog("root", 1, null);
+    print(s_root.v_name);
+    print(s_root.e_child?.v_name);
+
+    Village s_village = new Village();
+    s_village.e_house = new House();
+    s_village.e_house?.e_dog = new Dog("old", 0, null);
+    Dog w_old = s_village.e_house?.e_dog;
+    s_village.e_house?.e_dog = new Dog("new", 0, null);
+    print(w_old == null);
+    print(s_village.e_house?.e_dog?.v_name);
+
+    // The receiver can expire while a staged child constructor runs.
+    s_village.e_house?.e_dog = new Dog("discard", 1, s_village);
+    print(s_village.e_house == null);
+
+    List<embed Dog> s_dogs = new List<embed Dog>();
+    s_dogs.appendNew("list", 1, null);
+    print(s_dogs[0]?.e_child?.v_name);
+}

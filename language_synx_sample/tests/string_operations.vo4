@@ -1,0 +1,52 @@
+class Note { string v_text; }
+
+string clear_note(Note w_note) {
+    w_note?.v_text = "";
+    return "Bình";
+}
+
+string format(string v_name) {
+    return ("  Chào " + v_name + "  ").trim();
+}
+
+void main() {
+    string v_name = "Bình";
+    string v_copy = format(v_name);
+    print(v_copy);
+    print(v_copy.startsWith("Chào"));
+    print(v_copy.endsWith(v_name));
+    print(v_copy.contains("ì"));
+    print(v_copy.contains("missing"));
+    print(v_name.byteLength());
+    print(v_name.codePointCount());
+    print("á".codePointCount());
+    print("😀".byteLength());
+    print("😀".codePointCount());
+    print("".contains(""));
+    print("".startsWith(""));
+    print("".endsWith(""));
+    print("".byteLength());
+    print("".codePointCount());
+    print(("\t 　 Hello  \n").trim());
+    print("\n\t ".trim() == "");
+    print("aaaaa".replaceAll("aa", "b"));
+    print("Bình".replaceAll("", "|"));
+    print("".replaceAll("", "x"));
+    print("keep".replaceAll("missing", "X"));
+    print("trim me".replaceAll(" me", ""));
+    print("xxxxxxxxxxxxx".replaceAll("x", "123456789").byteLength());
+
+    int64 v_index = 0;
+    while (v_index < 3) {
+        v_copy = (" " + v_copy + "! ").trim();
+        v_index = v_index + 1;
+    }
+    print(v_copy);
+
+    Note s_note = new Note();
+    s_note.v_text = " " + v_name;
+    print(s_note.v_text.contains(clear_note(s_note)));
+    print(s_note.v_text == "");
+    string? v_optional = null;
+    print((v_optional ?? v_name).codePointCount());
+}

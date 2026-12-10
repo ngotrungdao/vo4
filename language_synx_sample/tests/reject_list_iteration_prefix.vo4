@@ -1,0 +1,6 @@
+class Item {}
+
+void main() {
+    List<embed Item> s_items = new List<embed Item>();
+    for (Item s_item in s_items) {}
+}

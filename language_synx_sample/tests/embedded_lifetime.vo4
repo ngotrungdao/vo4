@@ -1,0 +1,41 @@
+class Node {
+    int64 v_value;
+    Node e_left;
+    Node e_right;
+    Node w_back;
+}
+
+int64 read(Node w_node) {
+    return w_node?.v_value ?? 99;
+}
+
+void main() {
+    Node w_parent;
+    Node w_child;
+    Node w_grandchild;
+    Node w_sibling;
+    {
+        Node s_root = new Node();
+        w_parent = s_root;
+        print(s_root.e_left == null);
+        s_root.e_left = new Node();
+        s_root.e_right = new Node();
+        s_root.e_left?.e_left = new Node();
+        s_root.e_left?.e_left?.v_value = 7;
+        s_root.e_right?.v_value = 12;
+        w_child = s_root.e_left;
+        w_grandchild = w_child?.e_left;
+        w_sibling = s_root.e_right;
+        w_grandchild?.w_back = s_root;
+        print(read(s_root.e_left?.e_left));
+        s_root.e_left = new Node();
+        print(w_child == null && w_grandchild == null);
+        print(read(w_sibling));
+        w_child?.e_left = new Node();
+        print(w_child?.e_left == null);
+        w_child = s_root.e_left;
+        w_parent?.e_left = null;
+        print(w_child == null && w_sibling != null);
+    }
+    print(w_parent == null && w_sibling == null);
+}

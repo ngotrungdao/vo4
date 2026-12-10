@@ -1,0 +1,7 @@
+class Node {
+    constructor(int64 v_value) {}
+}
+
+void main() {
+    Node s_node = new Node();
+}

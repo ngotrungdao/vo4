@@ -1,0 +1,23 @@
+struct Point {
+    int64 v_x;
+
+    int64 read(int64 v_unused) { return this.v_x; }
+
+    void shift(int64 v_change) {
+        this.v_x = this.v_x + v_change;
+    }
+}
+class Holder { Point v_point; }
+
+int64 replace_point(Holder w_holder) {
+    w_holder?.v_point = Point(50);
+    return 0;
+}
+
+void main() {
+    Holder s_holder = new Holder();
+    s_holder.v_point = Point(6);
+    print(s_holder.v_point.read(replace_point(s_holder)));
+    s_holder.v_point.shift(2);
+    print(s_holder.v_point.v_x);
+}

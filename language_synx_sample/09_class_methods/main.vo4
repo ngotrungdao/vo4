@@ -1,0 +1,23 @@
+class ConChó {
+    int64 _v_tuổi;
+
+    void đặt_tuổi(int64 v_tuổi_mới) {
+        this?._v_tuổi = v_tuổi_mới;
+    }
+
+    int64 tuổi() {
+        return this?._v_tuổi ?? 0;
+    }
+}
+
+void main() {
+    ConChó w_chó;
+    {
+        ConChó s_chó = new ConChó();
+        s_chó.đặt_tuổi(3);
+        w_chó = s_chó;
+        w_chó?.đặt_tuổi(4);
+        print(`Tuổi: ${w_chó?.tuổi()}`);
+    }
+    print(`Sau khi hết phạm vi: ${w_chó?.tuổi()}`);
+}

@@ -1,0 +1,4 @@
+module private_app;
+import geometry;
+
+void main() { print(geometry._multiply(6, 7)); }

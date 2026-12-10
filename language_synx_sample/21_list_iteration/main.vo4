@@ -1,0 +1,17 @@
+class Entry {
+    int64 v_number;
+
+    constructor(int64 v_number) {
+        this.v_number = v_number;
+    }
+}
+
+void main() {
+    List<embed Entry> s_entries = new List<embed Entry>();
+    s_entries.appendNew(10);
+    s_entries.appendNew(20);
+
+    for (Entry w_entry in s_entries) {
+        print(w_entry?.v_number ?? 0);
+    }
+}

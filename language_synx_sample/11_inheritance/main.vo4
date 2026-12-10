@@ -1,0 +1,30 @@
+class ĐộngVật {
+    string _v_tên;
+
+    constructor(string v_tên) {
+        this._v_tên = v_tên;
+    }
+
+    string tên() {
+        return this?._v_tên ?? "";
+    }
+}
+
+class ConChó extends ĐộngVật {
+    int64 v_tuổi;
+
+    constructor(string v_tên, int64 v_tuổi) {
+        super(v_tên);
+        this.v_tuổi = v_tuổi;
+    }
+}
+
+void main() {
+    ĐộngVật w_động_vật;
+    {
+        ConChó s_chó = new ConChó("Mực", 3);
+        w_động_vật = s_chó;
+        print(`${w_động_vật?.tên()}, ${s_chó.v_tuổi} tuổi`);
+    }
+    print(`Đã hết phạm vi: ${w_động_vật == null}`);
+}

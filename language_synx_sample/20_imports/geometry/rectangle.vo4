@@ -1,0 +1,23 @@
+module geometry;
+
+public struct Point { int64 v_x; }
+
+int64 _multiply(int64 v_left, int64 v_right) {
+    return v_left x v_right;
+}
+
+public int64 rectangle_area(int64 v_width, int64 v_height) {
+    return _multiply(v_width, v_height);
+}
+
+public class Rectangle {
+    int64 _v_area;
+
+    constructor(int64 v_width, int64 v_height) {
+        this._v_area = rectangle_area(v_width, v_height);
+    }
+
+    int64 area() {
+        return this?._v_area;
+    }
+}

@@ -1,0 +1,54 @@
+class Item { int64 v_value; }
+class Group { List<embed Item> e_items; }
+
+int64 first(Group w_group) {
+    for (Item w_first in w_group?.e_items) {
+        return w_first?.v_value ?? 0;
+    }
+    return 0;
+}
+
+void main() {
+    Group s_group = new Group();
+    Item w_saved;
+    for (Item w_absent in s_group.e_items) {
+        print("unexpected absent iteration");
+    }
+
+    s_group.e_items = new List<embed Item>();
+    for (Item w_empty in s_group.e_items) {
+        print("unexpected empty iteration");
+    }
+    s_group.e_items?.appendNew();
+    s_group.e_items?.appendNew();
+    s_group.e_items?.[0]?.v_value = 5;
+    s_group.e_items?.[1]?.v_value = 7;
+    print(first(s_group));
+    s_group.e_items?.appendNew();
+    s_group.e_items?.[2]?.v_value = 9;
+
+    List<embed Item> w_items = s_group.e_items;
+    for (Item w_item in w_items) {
+        if (w_item?.v_value == 5) {
+            continue;
+        }
+        print(w_item?.v_value);
+        for (Item w_inner in w_items) {
+            print(w_inner?.v_value);
+            break;
+        }
+        w_saved = w_item;
+        break;
+    }
+    print(w_saved?.v_value);
+    s_group.e_items?.removeAt(1);
+    print(w_saved == null);
+
+    for (Item w_expiring in s_group.e_items) {
+        print(w_expiring?.v_value);
+        s_group.e_items = new List<embed Item>();
+        s_group.e_items?.appendNew();
+        print(w_expiring == null);
+    }
+    s_group.e_items?.appendNew();
+}

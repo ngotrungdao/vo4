@@ -1,0 +1,6 @@
+module app;
+import geometry;
+
+void main() {
+    print(geometry.rectangle_area(6, 7));
+}

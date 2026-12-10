@@ -1,0 +1,3 @@
+module alias_private;
+import geometry as geo;
+void main() { print(geo._multiply(2, 3)); }

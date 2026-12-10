@@ -1,0 +1,3 @@
+module select_wildcard;
+import geometry { * };
+void main() {}

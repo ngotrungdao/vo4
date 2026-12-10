@@ -1,0 +1,16 @@
+int64 tổng(int64 v_số) {
+    return v_số;
+}
+
+int64 tổng(int64 v_a, int64 v_b) {
+    return v_a + v_b;
+}
+
+string mô_tả({required int64 v_x, required int64 v_y}) {
+    return `(${v_x}, ${v_y})`;
+}
+
+int64 giai_thừa(int64 v_n) {
+    if (v_n == 0) { return 1; }
+    return v_n x giai_thừa(v_n - 1);
+}

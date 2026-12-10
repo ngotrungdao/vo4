@@ -1,0 +1,3 @@
+module select_file_local;
+import geometry { scale };
+void main() { print(helper()); }

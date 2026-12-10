@@ -1,0 +1,15 @@
+class Note { int64 v_value; }
+
+void main() {
+    Note s_note = new Note();
+    s_note.v_value = 42;
+    {
+        Note w_note = s_note;
+        print(w_note?.v_value);
+    }
+    {
+        Note w_new = s_note;
+        print(w_new?.v_value);
+    }
+    print(s_note.v_value);
+}

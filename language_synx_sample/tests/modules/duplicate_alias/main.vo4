@@ -1,0 +1,4 @@
+module duplicate_alias;
+import geometry as geo;
+import geometry as geo;
+void main() {}

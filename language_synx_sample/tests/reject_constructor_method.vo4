@@ -1,0 +1,9 @@
+class Node {
+    constructor() {
+        this.initialize();
+    }
+
+    void initialize() {}
+}
+
+void main() {}

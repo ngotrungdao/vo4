@@ -1,0 +1,9 @@
+void main() {
+    string v_name = "Bình";
+    string v_greeting = " Chào " + v_name + "! ";
+    print(v_greeting.trim());
+    print(v_greeting.contains(v_name));
+    print(v_greeting.replaceAll(v_name, "An").trim());
+    print(v_name.byteLength());
+    print(v_name.codePointCount());
+}

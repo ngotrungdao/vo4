@@ -1,0 +1,6 @@
+class Nút { int64 v_giá_trị; }
+
+void main() {
+    Nút w_nút;
+    print(w_nút.v_giá_trị);
+}

@@ -1,0 +1,30 @@
+class ConChó {
+    string _v_tên;
+    int64 _v_tuổi;
+
+    constructor(string v_tên, int64 v_tuổi) {
+        this._v_tên = v_tên;
+        this._v_tuổi = v_tuổi;
+    }
+
+    string mô_tả() {
+        return `${this?._v_tên}, ${this?._v_tuổi} tuổi`;
+    }
+}
+
+class Nhà {
+    ConChó e_chó;
+}
+
+void main() {
+    ConChó s_chó = new ConChó("Mực", 3);
+    print(s_chó.mô_tả());
+
+    Nhà s_nhà = new Nhà();
+    s_nhà.e_chó = new ConChó("Vàng", 2);
+    print(s_nhà.e_chó?.mô_tả());
+
+    List<embed ConChó> s_đàn = new List<embed ConChó>();
+    s_đàn.appendNew("Đốm", 1);
+    print(s_đàn[0]?.mô_tả());
+}

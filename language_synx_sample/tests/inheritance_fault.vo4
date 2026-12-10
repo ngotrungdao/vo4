@@ -1,0 +1,26 @@
+class Child { string v_value; }
+class Base {
+    string v_base;
+    Child e_child;
+
+    constructor(string v_name) {
+        this.v_base = `base:${v_name}`;
+        this.e_child = new Child();
+        this.e_child?.v_value = `child:${v_name}`;
+    }
+}
+
+class Derived extends Base {
+    string v_derived;
+
+    constructor(string v_name, int64 v_divisor) {
+        super(v_name);
+        this.v_derived = `derived:${this.v_base}`;
+        print(this.v_derived);
+        print(1 : v_divisor);
+    }
+}
+
+void main() {
+    Derived s_value = new Derived("ok", 0);
+}

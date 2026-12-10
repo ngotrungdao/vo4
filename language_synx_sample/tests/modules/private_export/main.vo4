@@ -1,0 +1,5 @@
+module private_export;
+
+public int64 _secret() { return 1; }
+
+void main() {}

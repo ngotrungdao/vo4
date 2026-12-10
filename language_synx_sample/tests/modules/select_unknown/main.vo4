@@ -1,0 +1,3 @@
+module select_unknown;
+import geometry { Missing };
+void main() {}

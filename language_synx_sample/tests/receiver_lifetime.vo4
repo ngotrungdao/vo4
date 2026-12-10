@@ -1,0 +1,39 @@
+class Box { Node e_node; }
+
+void clear(Box w_box) {
+    w_box?.e_node = null;
+}
+
+class Node {
+    string v_name;
+    int64 v_number;
+
+    string name() {
+        return this?.v_name;
+    }
+
+    int64 incremented() {
+        return this?.v_number + 1;
+    }
+
+    string conditional_name(Box w_box, bool v_remove) {
+        if (v_remove) {
+            clear(w_box);
+            return this?.v_name ?? "expired";
+        }
+        return this?.v_name;
+    }
+}
+
+void main() {
+    Box s_box = new Box();
+    s_box.e_node = new Node();
+    Node w_node = s_box.e_node;
+    w_node?.v_name = `node:${4}`;
+    w_node?.v_number = 4;
+    print(w_node?.name());
+    print(w_node?.incremented());
+    print(w_node?.conditional_name(s_box, false));
+    print(w_node?.conditional_name(s_box, true));
+    print(w_node?.name() == null);
+}

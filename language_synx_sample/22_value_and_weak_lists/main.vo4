@@ -1,0 +1,21 @@
+class Note { int64 v_number; }
+
+void main() {
+    List<string> s_labels = new List<string>();
+    s_labels.add("one");
+    s_labels.add("two");
+    s_labels[1] = "updated";
+    for (string v_label in s_labels) {
+        print(v_label);
+    }
+
+    List<weak Note> s_notes = new List<weak Note>();
+    {
+        Note s_note = new Note();
+        s_note.v_number = 42;
+        s_notes.add(s_note);
+        print(s_notes[0]?.v_number ?? 0);
+    }
+    print(s_notes[0] == null);
+    print(s_notes.removeExpired());
+}

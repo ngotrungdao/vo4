@@ -1,0 +1,53 @@
+class Parent { Node e_child; }
+
+class Node {
+    string _v_text;
+
+    void set(string v_text, int64 v_number) {
+        this?._v_text = `${v_text}:${v_number}`;
+    }
+
+    string _text() {
+        return this?._v_text ?? "expired";
+    }
+
+    string describe() {
+        return this?._text() ?? "expired";
+    }
+
+    bool destroy_self(Parent w_parent) {
+        this?._v_text = delete_child(w_parent);
+        return this == null;
+    }
+
+    string skip_when_expired(string v_text) {
+        return v_text;
+    }
+}
+
+string delete_child(Parent w_parent) {
+    w_parent?.e_child = null;
+    return `unused:${4}`;
+}
+
+string forbidden_argument() {
+    int64 v_zero;
+    return `${1 : v_zero}`;
+}
+
+void main() {
+    Node s_node = new Node();
+    s_node.set("node", 5);
+    print(s_node.describe());
+    Parent s_parent = new Parent();
+    s_parent.e_child = new Node();
+    Node w_node = s_parent.e_child;
+    w_node?.set("child", 7);
+    print(w_node?.describe());
+    print(w_node?.destroy_self(s_parent));
+    print(w_node?.skip_when_expired(forbidden_argument()) ?? "skipped");
+
+    s_parent.e_child = new Node();
+    w_node = s_parent.e_child;
+    print(w_node?.skip_when_expired(delete_child(s_parent)) ?? "revalidated");
+}

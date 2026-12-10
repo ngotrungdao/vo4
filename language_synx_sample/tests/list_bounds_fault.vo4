@@ -1,0 +1,8 @@
+class Node {}
+
+void main() {
+    List<embed Node> s_nodes = new List<embed Node>();
+    s_nodes.appendNew();
+    Node w_node = s_nodes[0];
+    s_nodes.removeAt(-1);
+}

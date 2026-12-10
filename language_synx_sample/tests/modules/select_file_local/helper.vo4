@@ -1,0 +1,2 @@
+module select_file_local;
+int64 helper() { return scale(1); }

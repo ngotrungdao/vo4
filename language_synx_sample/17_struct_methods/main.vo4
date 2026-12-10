@@ -1,0 +1,22 @@
+struct Điểm {
+    int64 _v_x;
+
+    constructor(int64 v_x) {
+        this._v_x = v_x;
+    }
+
+    int64 tọa_độ_x() {
+        return this._v_x;
+    }
+
+    void dời(int64 v_khoảng_cách) {
+        this._v_x = this._v_x + v_khoảng_cách;
+    }
+}
+
+void main() {
+    Điểm v_gốc = Điểm(10);
+    Điểm v_bản_sao = v_gốc;
+    v_bản_sao.dời(5);
+    print(`Gốc: ${v_gốc.tọa_độ_x()}, bản sao: ${v_bản_sao.tọa_độ_x()}`);
+}

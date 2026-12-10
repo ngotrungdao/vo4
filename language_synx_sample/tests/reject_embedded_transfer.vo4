@@ -1,0 +1,7 @@
+class Node { Node e_child; }
+
+void main() {
+    Node s_root = new Node();
+    Node s_child = new Node();
+    s_root.e_child = s_child;
+}

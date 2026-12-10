@@ -1,0 +1,3 @@
+class Node {}
+struct Point { Node w_node; }
+void main() {}

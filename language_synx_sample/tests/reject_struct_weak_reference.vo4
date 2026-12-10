@@ -1,0 +1,5 @@
+struct Point { int64 v_x; }
+
+void main() {
+    Point w_point;
+}
