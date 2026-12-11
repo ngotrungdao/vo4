@@ -1,6 +1,7 @@
 #include "compiler.h"
 #include "compiler_internal.h"
 #include <setjmp.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -50,6 +51,9 @@ StructType *structs;
 Module *entry_module;
 static Module *modules;
 static SourceUnit *units;
+static Vo4ResolvePackage package_resolver;
+static void *package_context;
+static unsigned module_scope_count;
 
 void locate(Token token) {
     line = token.line;
@@ -81,16 +85,38 @@ void *allocate(size_t bytes) {
 
 int equal(const char *a, const char *b) { return strcmp(a, b) == 0; }
 
-Module *module_named(Token name) {
+static Module *module_in_package(Token name, const void *package) {
     for (Module *module = modules; module; module = module->next)
-        if (equal(module->name, name.text))
+        if (module->package == package && equal(module->name, name.text))
             return module;
     Module *module = allocate(sizeof(*module));
     module->name = name.text;
     module->first_use = name;
+    module->package = package;
+    if (package_resolver) {
+        if (module_scope_count == UINT_MAX)
+            fail("too many package-scoped modules");
+        module->scope_id = ++module_scope_count;
+    }
     module->next = modules;
     modules = module;
     return module;
+}
+
+Module *module_named(Token name) {
+    return module_in_package(name, name.unit ? name.unit->package : NULL);
+}
+
+Module *module_import(Token name) {
+    const void *package = name.unit ? name.unit->package : NULL;
+    if (package_resolver) {
+        package = package_resolver(package_context, package, name.text);
+        if (!package) {
+            locate(name);
+            fail("could not resolve module '%s'", name.text);
+        }
+    }
+    return module_in_package(name, package);
 }
 
 Module *imported_module(SourceUnit *unit, const char *name) {
@@ -154,9 +180,10 @@ static void validate_directory(SourceUnit *unit) {
         fail("module '%s' must match its source directory", unit->module->name);
 }
 
-static Module *parse_source(Vo4Source source, Module *expected, int check_directory) {
+static Module *parse_source(Vo4Source source, Module *expected, int check_directory,
+                            const void *package) {
     for (SourceUnit *unit = units; unit; unit = unit->next)
-        if (equal(unit->path, source.path)) {
+        if (unit->package == package && equal(unit->path, source.path)) {
             if (expected && unit->module != expected) {
                 locate((Token){END, "", 1, source.path});
                 fail("expected module '%s', got '%s'", expected->name, unit->module->name);
@@ -165,6 +192,7 @@ static Module *parse_source(Vo4Source source, Module *expected, int check_direct
         }
     SourceUnit *unit = allocate(sizeof(*unit));
     unit->path = source.path;
+    unit->package = package;
     unit->next = units;
     units = unit;
     Parser parser = {.rest = source.text, .line = 1, .path = source.path, .unit = unit};
@@ -175,6 +203,8 @@ static Module *parse_source(Vo4Source source, Module *expected, int check_direct
         parser.rest += 3;
     parse_program(&parser);
     locate((Token){END, "", 1, source.path});
+    if (package_resolver && !unit->module->name[0])
+        fail("package source requires a module declaration");
     if (expected && unit->module != expected)
         fail("expected module '%s', got '%s'", expected->name, unit->module->name);
     if (check_directory && unit->module->name[0])
@@ -211,8 +241,9 @@ static void check_import_cycles(void) {
         }
 }
 
-int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
-                         Vo4LoadModule load_module, void *context) {
+static int generate_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
+                            Vo4LoadModule load_module, Vo4LoadScopedModule load_scoped,
+                            Vo4ResolvePackage resolve, const void *entry_package, void *context) {
     source_path = count ? sources[0].path : "<input>";
     functions = NULL;
     reset_generics();
@@ -223,6 +254,9 @@ int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destinati
     modules = NULL;
     units = NULL;
     entry_module = NULL;
+    package_resolver = resolve;
+    package_context = context;
+    module_scope_count = 0;
     line = 1;
     if (setjmp(recovery) != 0) {
         release_allocations();
@@ -231,8 +265,9 @@ int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destinati
     if (!count)
         fail("no input files");
     for (size_t i = 0; i < count; i++)
-        entry_module = parse_source(sources[i], entry_module, load_module != NULL);
-    entry_module->loaded = !entry_module->name[0] || !load_module;
+        entry_module = parse_source(sources[i], entry_module, load_module != NULL || load_scoped != NULL,
+                                    entry_package);
+    entry_module->loaded = !entry_module->name[0] || (!load_module && !load_scoped);
     for (;;) {
         Module *module = modules;
         while (module && module->loaded)
@@ -241,13 +276,15 @@ int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destinati
             break;
         const Vo4Source *files = NULL;
         size_t file_count = 0;
-        if (!load_module || !load_module(context, module->name, &files, &file_count) || !file_count) {
+        int loaded = load_scoped ? load_scoped(context, module->package, module->name, &files, &file_count) :
+                     load_module ? load_module(context, module->name, &files, &file_count) : 0;
+        if (!loaded || !file_count) {
             locate(module->first_use);
             fail("could not load module '%s'", module->name);
         }
         module->loaded = 1;
         for (size_t i = 0; i < file_count; i++)
-            parse_source(files[i], module, 1);
+            parse_source(files[i], module, 1, module->package);
     }
     check_import_cycles();
     validate_generic_struct_names();
@@ -257,6 +294,22 @@ int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destinati
     emit_program(destination);
     release_allocations();
     return 1;
+}
+
+int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
+                         Vo4LoadModule load_module, void *context) {
+    return generate_project(sources, count, destination, require_main, load_module, NULL, NULL, NULL, context);
+}
+
+int vo4_generate_scoped_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
+                                const void *entry_package, Vo4ResolvePackage resolve_package,
+                                Vo4LoadScopedModule load_module, void *context) {
+    if (!entry_package || !resolve_package || !load_module) {
+        fputs("invalid package-scoped compiler input\n", stderr);
+        return 0;
+    }
+    return generate_project(sources, count, destination, require_main, NULL, load_module,
+                            resolve_package, entry_package, context);
 }
 
 int vo4_generate_sources(const Vo4Source *sources, size_t count, FILE *output, int require_main) {

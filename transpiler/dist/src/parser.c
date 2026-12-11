@@ -1,5 +1,6 @@
 #include "compiler_internal.h"
 #include <errno.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -144,10 +145,8 @@ static void require(Parser *p, const char *text) {
         fail("expected '%s', got '%s'", text, p->token.text);
 }
 
-static Token parse_name(Parser *p, int primitive) {
-    Token token = p->token;
-    const char *name = token.text;
-    if (token.kind != NAME || type_of(name) || equal(name, "x") ||
+static int reserved_name(const char *name) {
+    return type_of(name) || equal(name, "x") ||
         equal(name, "return") || equal(name, "true") || equal(name, "false") ||
         equal(name, "null") || equal(name, "if") || equal(name, "else") ||
         equal(name, "while") || equal(name, "for") || equal(name, "in") ||
@@ -160,7 +159,23 @@ static Token parse_name(Parser *p, int primitive) {
         equal(name, "implements") || equal(name, "struct") || equal(name, "required") ||
         equal(name, "module") || equal(name, "import") || equal(name, "public") || equal(name, "as") ||
         equal(name, "enum") || equal(name, "switch") || equal(name, "case") ||
-        equal(name, "default") || equal(name, "static") || equal(name, "is"))
+        equal(name, "default") || equal(name, "static") || equal(name, "is");
+}
+
+int vo4_valid_module_name(const char *name) {
+    const unsigned char *p = (const unsigned char *)name;
+    if (!*p || !valid_utf8(p) || !(*p == '_' || isalpha(*p) || *p >= 128))
+        return 0;
+    for (p++; *p; p++)
+        if (!(*p == '_' || isalpha(*p) || isdigit(*p) || *p >= 128))
+            return 0;
+    return !reserved_name(name);
+}
+
+static Token parse_name(Parser *p, int primitive) {
+    Token token = p->token;
+    const char *name = token.text;
+    if (token.kind != NAME || reserved_name(name))
         fail("expected an identifier, got '%s'", name);
     if (primitive) {
         if (*name == '_')
@@ -1499,7 +1514,7 @@ static void parse_headers(Parser *p) {
             fail("module '%s' cannot import itself", name.text);
         ModuleImport *entry = allocate(sizeof(*entry));
         entry->name = import_name;
-        entry->module = module_named(import_name);
+        entry->module = module_import(import_name);
         entry->next = p->unit->imports;
         p->unit->imports = entry;
         if (take(p, "{")) {

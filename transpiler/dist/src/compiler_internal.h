@@ -31,11 +31,14 @@ typedef struct ModuleImport {
 struct Module {
     const char *name;
     Token first_use;
+    const void *package;
+    unsigned scope_id;
     int loaded, resolved;
     Module *next;
 };
 struct SourceUnit {
     const char *path;
+    const void *package;
     Module *module;
     ModuleImport *imports;
     SourceUnit *next;
@@ -272,6 +275,7 @@ void locate(Token token);
 void *allocate(size_t bytes);
 int equal(const char *a, const char *b);
 Module *module_named(Token name);
+Module *module_import(Token name);
 Module *imported_module(SourceUnit *unit, const char *name);
 Module *selective_module(SourceUnit *unit, const char *name);
 Module *token_module(Token token);

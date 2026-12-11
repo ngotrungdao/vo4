@@ -44,6 +44,34 @@ try {
             throw "Allocation accounting probe did not detect the intentional leak: $($leakCheck.Text)"
         }
         Write-Output 'PASS allocation accounting detects intentional leaks'
+        $manifestProbe = Join-Path $scratchPath 'package-manifest-probe.exe'
+        $probeFiles += 'package-manifest-probe.exe'
+        & $tcc '-std=c99' -o $manifestProbe `
+            (Join-Path $PSScriptRoot 'package_manifest_probe.c') `
+            (Join-Path $root 'transpiler\dist\src\package_manifest.c') `
+            (Join-Path $root 'transpiler\dist\src\vendor\tomlc17\tomlc17.c')
+        if ($LASTEXITCODE) { throw 'Package manifest probe build failed' }
+        $manifestResult = Invoke-Captured $manifestProbe @()
+        if ($manifestResult.Status -ne 0 -or !$manifestResult.Text.Contains('PASS package manifest schema')) {
+            throw "Package manifest probe failed: $($manifestResult.Text)"
+        }
+        Write-Output 'PASS package manifest schema'
+        $compilerSource = Join-Path $root 'transpiler\dist\src'
+        $scopeUnits = 'compiler.c', 'lexer.c', 'parser.c', 'sema.c', 'emit_c.c' |
+            ForEach-Object { Join-Path $compilerSource $_ }
+        $probeFiles += 'package-scope-probe.exe', 'package-scope.exe', 'package-scope.c'
+        & $tcc '-std=c99' -o package-scope-probe.exe (Join-Path $PSScriptRoot 'package_scope_probe.c') @scopeUnits
+        if ($LASTEXITCODE) { throw 'Package scope probe build failed' }
+        Invoke-CheckedProgram '.\package-scope-probe.exe' @('package-scope.c') 0 ''
+        & $tcc '-std=c99' -o package-scope.exe package-scope.c
+        if ($LASTEXITCODE) { throw 'Package scoped program build failed' }
+        Invoke-CheckedProgram '.\package-scope.exe' @() 0 '42'
+        $missingScope = Invoke-Captured '.\package-scope-probe.exe' @('package-scope.c', 'missing')
+        if ($missingScope.Status -ne 1 -or !$missingScope.Text.Contains("could not resolve module 'b'")) {
+            throw "Package scope rejection failed: $($missingScope.Text)"
+        }
+        Write-Output 'PASS package-scoped module identities'
+        & (Join-Path $PSScriptRoot 'package_build_tests.ps1') -Compiler $compiler
         $cases = @(
             @{ Name = 'enums_basic'; Status = 0; Output = "true`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`n3`n3`ntrue`ntrue`nReady`n8`n42`ntrue`ntrue`ncaught conversion`ntrue" },
             @{ Name = 'enums_exception'; Status = 0; Output = 'true' },

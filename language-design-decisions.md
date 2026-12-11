@@ -375,7 +375,27 @@ The compiler represents `Set<T>` as a key-only table on the map runtime. It uses
 
 * Directory modules, explicit declarations, multiple files, package manifests TOML, qualified/alias/selective imports, no wildcard injection or circular module imports, mutual classes within module allowed, no transitive expose, explicit dependencies, incremental build. Imports do not initialize statics. File extension/resolution details pending.
 
-* **Next package/build milestone:** begin with local-only packages described by TOML manifests and explicitly declared local dependencies. Build a deterministic dependency graph and source/module resolution on top of the existing directory-module rules; incremental compilation remains a goal. The manifest schema, CLI contract, and version-range semantics are not yet specified. Remote registries, dependency solving, and package publishing are deferred from this first milestone.
+* **Next package/build milestone:** local-only packages use a `vo4.toml` manifest and place source modules in immediate subdirectories of `src`. Package names follow Vo4 module-identifier rules, including supported Unicode identifiers; invalid required directory or output names on the host filesystem are errors. The manifest explicitly identifies an application or library. Applications default to `src/<package-name>/main.vo4` and may override the entry path; libraries have no application entry. Package version is optional metadata and is not used for dependency matching or solving in this milestone.
+
+* Local dependencies are explicitly declared by paths relative to the declaring manifest, and each dependency key must match the target package's name. A package can import its own modules and those of directly declared dependencies, not automatically those of transitive dependencies. Module identities are package-scoped: identically named modules in separate dependency scopes may coexist, but duplicate names visible to the same package are errors. Existing module import syntax remains in use; missing packages and dependency cycles are errors. Discover visible module names for collision detection, but compile and validate only the entry module and modules reachable through imports. Resolve dependencies and sources deterministically.
+
+* `vo4c build`, run in the package directory, reads its manifest and writes an application executable under `build/` named after the package (`.exe` on Windows). Existing source-file compiler commands remain available. Applications build their local library dependencies as needed; standalone library output is not implemented in the first milestone and building a library directly reports that limitation. Missing application entries are errors. Incremental compilation remains a goal; remote registries, version solving and package publishing are deferred. See [package/build syntax](syntax_design_decision.md#packagebuild-milestone) for the illustrative manifest and remaining open details.
+
+* Dependencies must be libraries and are identified by canonical filesystem location, including resolved symbolic links. A shared location is built once per build; distinct locations remain distinct even with the same package name. Application entries must be `.vo4` files directly inside their own `src/<module>/` directories. Manifest validation is strict, including invalid TOML, missing required or unknown fields, invalid kinds, dependency-name mismatches and library entries.
+
+* Planned, not implemented: Git dependencies use HTTPS or SSH, select a tag or full commit hash, and may specify a package subdirectory. Multiple commits may coexist with distinct module and named-type identities; matching exact URL, commit and resolved subdirectory share an instance. A versioned application-root `vo4.lock` records the graph and resolved commits. Updates are explicit and atomic, with whole-graph and targeted forms; builds support locked and offline modes. Local-only builds remain usable without a lockfile. Branches, version-range solving, Git submodules and LFS are deferred. See [planned Git dependencies](syntax_design_decision.md#planned-git-dependencies).
+
+* Manifests support TOML 1.0 before strict schema validation. `[package]` requires string `name` and `kind`; `version` and application `entry` are optional strings. `[dependencies]` is optional, with a required `path` string per dependency. A path is nonempty and names a package directory containing `vo4.toml`, relative to the declaring manifest; missing directories or manifests are errors. Version-format rules remain deferred.
+
+* After resolving symbolic links, application entries and module source files must remain within their package's canonical `src` directory. Dependency paths may refer to other packages.
+
+* Every package requires a `src` directory; an empty library `src` is allowed, but an application must have its selected entry. Application entry overrides and dependency paths must be relative to the declaring manifest; dependency paths may use `..`, and absolute paths are rejected. Duplicate module names visible to a package are errors even when unused: two direct dependencies exposing the same module name therefore conflict.
+
+* Missing imports identify the importer and module; missing or mismatched declarations in reachable modules identify the file; visible-name collisions identify both package locations. Non-`.vo4` files and nested directories are ignored for module discovery.
+
+* An immediate `src` subdirectory is a module only when it directly contains at least one `.vo4` file. Process source files in lexicographic UTF-8 filename byte order, independent of locale; processing order does not determine initialization order. Package and module names are case-sensitive, and module declarations match directory names exactly. Report errors when host filesystem limitations prevent required names from being represented or distinguished.
+
+* A successful build creates `build/` as needed, prints the executable path and does not run it. Generated C and other intermediate files are temporary, not promised outputs. A failed build returns a nonzero status, reports the error and cleans up temporary files; it preserves and identifies any earlier executable. Build to a temporary output before replacing the executable after success. Reject a second concurrent build of the same package with a clear error; different packages may build independently.
 
 * Generic class/struct/function/interface/method, multiple parameters, monomorphization, no mandatory boxing/runtime specialization. Specialized ownership validation/cleanup, equivalent code sharing, reject unbounded specialization recursion.
 
@@ -544,7 +564,7 @@ Language source files
 7. Stackful coroutines and atomic blocks.
 8. Isolates and channels.
 9. Async I/O and C interoperability; validate native library linking and shared-library/DLL support on intended targets.
-10. **Next:** local-only package/build support using TOML manifests and explicit local dependencies, followed by the standard library and broader developer tooling. Define deterministic dependency/source resolution and incremental builds; settle the manifest schema and CLI before implementation. Remote registries, version solving and package publishing are later decisions.
+10. **Next:** local-only package/build support using `vo4.toml`, `vo4c build` and explicit local dependencies, followed by the standard library and broader developer tooling. Complete module discovery, manifest details and diagnostics before implementation. Incremental builds remain a goal; remote registries, version solving and package publishing are later decisions.
 
 Each phase must pass relevant tests before advancing. This list is the intended feature order, not a status report; see the [corrected V1 design](language-design-v1-corrected.md) for current implementation status.
 
@@ -554,7 +574,7 @@ Each phase must pass relevant tests before advancing. This list is the intended 
 
 * Allocation-free iterative destruction metadata/layout; compact header feasibility.
 
-* Exact grammar, module resolution, file extension, package manifest schema and CLI, dependency version semantics, generic ABI and ownership-qualified syntax, overload ranking, protected receiver/override visibility, compound computed properties and readonly embedding.
+* Exact grammar, detailed module resolution and discovery diagnostics, file extension, remaining package manifest and host-filesystem validation details, build diagnostics and dependency version semantics, generic ABI and ownership-qualified syntax, overload ranking, protected receiver/override visibility, compound computed properties and readonly embedding.
 
 * Exact finally ordering, cancellation checkpoints/budgets, bare async behavior, task/isolate result API spelling, stack overflow recovery and platform ABI/TLS migration.
 

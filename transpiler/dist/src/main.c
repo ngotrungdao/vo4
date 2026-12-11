@@ -7,6 +7,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "compiler.h"
+#include "package_build.h"
 
 static int has_extension(const wchar_t *path, const wchar_t *extension) {
     size_t length = wcslen(path), suffix = wcslen(extension);
@@ -312,7 +313,16 @@ int main(void) {
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv)
         return 1;
-    status = compile_file(argc, argv);
+    if (argc > 1 && wcscmp(argv[1], L"build") == 0) {
+        if (argc != 2) {
+            fputs("usage: vo4c build\n", stderr);
+            status = 2;
+        } else {
+            status = vo4_build_package(build_executable);
+        }
+    } else {
+        status = compile_file(argc, argv);
+    }
     LocalFree(argv);
     return status;
 }

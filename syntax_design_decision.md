@@ -670,9 +670,68 @@ Top-level functions, classes, structs, and interfaces are module-internal unless
 
 ### Package/build milestone
 
-Packages are a layer over the directory-module and import rules above. The initial planned milestone is local-only: TOML manifests declare package metadata and explicit local dependencies, and the build tool resolves the dependency graph and source modules deterministically. Incremental compilation remains a goal.
+Packages add a local-only layer over the directory-module and import rules above. Each package has a `vo4.toml` manifest and a required `src` directory at its root. A library may have an empty `src`; an application still requires its selected entry file. A package explicitly declares whether it is an application or a library.
 
-The TOML format is decided, but the manifest schema and CLI are not. Remote registries, remote dependency resolution/version solving, and package publishing are deferred; this milestone does not prescribe their formats or behavior. The compiler currently accepts source entry files directly, as shown below; this package/build workflow is not yet implemented.
+The Windows compiler supports `vo4c build` for application packages and their local library dependencies. Remote dependencies and standalone library builds are deferred.
+
+Package names follow Vo4 module-identifier rules, including supported Unicode identifiers. Package and module names are case-sensitive; module declarations must match directory names exactly. The build tool reports an error if the host filesystem cannot represent or distinguish required names, including case-insensitive path conflicts, or if a required directory or output name is invalid.
+
+Discover modules in immediate subdirectories of `src`; a directory is a module only if it directly contains at least one `.vo4` file. Empty directories and directories without directly contained `.vo4` files are not modules; importing one reports a missing module. Nested module discovery is deferred. For example, `.vo4` files directly inside `src/geometry` belong to `module geometry;`. Discover visible module names to detect collisions, but compile and validate only the entry module and modules reachable from it through imports.
+
+For reachable modules, every directly contained `.vo4` file must declare the directory's module name. Missing or mismatched declarations are errors identifying the file. A missing import reports the importing file and requested module; a visible-name collision reports both package locations. Non-`.vo4` files and nested directories are ignored for module discovery.
+
+Process a module's source files in lexicographic UTF-8 filename byte order, without locale-dependent sorting. This is compiler processing order, not an initialization order.
+
+After resolving symbolic links, the application entry and module source files must remain within their package's canonical `src` directory. Dependency paths may point to other packages.
+
+The following illustrates the manifest shape:
+
+```toml
+[package]
+name = "shop"
+kind = "application"
+version = "0.1.0" # optional metadata
+# entry = "src/shop/main.vo4" # optional override
+
+[dependencies]
+geometry = { path = "../geometry" }
+```
+
+An application defaults to `src/<package-name>/main.vo4` and can override its entry with a `.vo4` file directly inside one of its own `src/<module>/` directories. An override must be relative to the declaring manifest; absolute paths are rejected. A library declares `kind = "library"` and has no application entry. The optional version is metadata only: it is not used for dependency matching or solving in this milestone.
+
+The reader supports TOML 1.0 syntax and then validates the Vo4 schema. The `[package]` table is required, with required string fields `name` and `kind`; `version` and application `entry` are optional strings. The `[dependencies]` table is optional; each dependency entry requires a `path` string. Equivalent TOML table forms are accepted.
+
+Manifest validation is strict: invalid TOML, missing required fields, unknown fields, incorrect field types, invalid package kinds, dependency-name mismatches and library application entries are errors. Diagnostics identify the manifest path and offending field where possible. Version-format rules are deferred.
+
+Each dependency `path` is a nonempty string naming a package directory containing `vo4.toml`, not the manifest file itself. Paths must be relative to the declaring manifest and may use `..` to reach other packages; absolute paths are rejected. A missing directory or manifest is an error. A dependency key must match the target package's declared name. Dependencies must be library packages. A package's identity is its canonical filesystem location, including resolved symbolic links. Within a build, a shared dependency at the same canonical location is built once; different locations remain distinct even if their package names match. Missing packages and dependency cycles are errors; dependency and source resolution must be deterministic.
+
+A package can import its own modules and those of its directly declared dependencies, but does not automatically gain access to transitive dependencies. Module identities are package-scoped, so different packages can each have a `helpers` module when those modules are in separate visibility scopes. If two different modules named `helpers` are visible to the same package, that collision is an error even if neither module is imported. For example, an app directly depending on two libraries that each expose `helpers` has a collision. Existing import syntax is retained.
+
+#### Planned Git dependencies
+
+Git dependencies are **not implemented**. The first planned version accepts a Git URL and exactly one of `tag` or `rev` (a full commit hash), with an optional `subdir` for a package below the repository root. A Git dependency cannot also specify `path`, and the dependency key must match the package name. Branches and semantic-version range solving are deferred.
+
+A build may contain multiple versions of the same Git package. For example, A may depend on C at one commit while B depends on C at another. Those are distinct package instances: their modules and named types are distinct, and a value of a type from one instance is not interchangeable with the corresponding type from the other. Instances share one cached package when the declared repository URL, resolved commit, and resolved package subdirectory match. Repository URLs are compared exactly as declared: differently written HTTPS and SSH URLs are distinct identities. Normalize repository-relative subdirectory paths and resolve symlinks before comparing them; reject paths escaping the checkout.
+
+The existing visibility rules still apply. A and B can each import their own version of C without exposing it automatically to their dependents. If two distinct package instances expose the same module name directly to a single package, that is a visible-module collision, even when neither module is imported.
+
+Git packages may use relative path dependencies within the same checkout, including sibling packages; after resolving symlinks, these paths must stay inside that checkout. Ordinary local packages retain their existing path rules. Git access supports HTTPS and SSH using the user's Git authentication configuration. Manifests and lockfiles must not contain passwords or access tokens. The first implementation uses an installed Git executable and reports clearly when a required Git operation cannot run. Git submodules and Git LFS are deferred: they are not fetched automatically, and required usage is reported as an error. Signed commits and tags are not required initially.
+
+The application-root `vo4.lock` is a deterministically generated TOML file intended to be committed to version control. It covers the application's entire dependency graph; dependency packages' own lockfiles do not control that build. Its planned structure is a versioned graph of package instances and named dependency edges, including Git URLs, resolved commits, subdirectories, and the dependency declarations needed to detect graph changes. Local path declarations are recorded without machine-specific absolute paths; local source contents are not locked, so edits take effect on the next build. The exact serialization schema remains to be specified.
+
+A normal first build creates a lockfile when the graph includes Git dependencies. Local-only applications continue to build without one; `vo4c update` may create a lockfile for them explicitly. Once present, a lockfile is used for subsequent builds: moving a tag does not change its locked commit, and changed dependency declarations require an explicit update before building. `vo4c build --locked` fails if the lockfile is missing or stale, including for local-only applications.
+
+Normal builds reuse cached dependencies and fetch missing locked commits when needed. `vo4c build --offline` prohibits network access and fails when required cached content is unavailable; it may be combined with `--locked`. Cache contents used by a build must be verified against the locked commit, including detection of unexpected files that could affect compilation; altered or corrupt content is an error. A locked commit that cannot be obtained is an error, not permission to select another version.
+
+`vo4c update` refreshes the whole graph. `vo4c update a.c` targets the dependency path A → C from the application. A targeted update resolves new or changed transitive declarations required by the target, retains still-valid locked resolutions, and removes entries that become unreachable; unrelated resolutions remain unchanged. If multiple paths reach the same package instance, its dependency edge is shared: updating that edge through one path affects all paths to that instance. Updates resolve and validate the proposed graph before atomically replacing the lockfile; failure leaves the existing lockfile unchanged, although downloaded cache entries may remain.
+
+Builds and updates for the same application cannot overlap. Operations on different applications may proceed concurrently, and shared cache entries must be populated atomically so no operation observes a partial checkout.
+
+Run `vo4c build` from the package directory to build an application and its local library dependencies. It creates `build/` if needed and writes an executable named after the package, with `.exe` on Windows. It prints the executable path on success but does not run it. A missing application entry is an error. For this milestone, running `vo4c build` on a library reports that standalone library output is not implemented. Existing compiler commands accepting source files directly remain available, as shown below.
+
+The compiler builds to a temporary output and replaces the executable only after success. On failure it reports the error, returns a nonzero exit code, cleans up temporary files, and preserves any earlier executable, noting that it is from a previous build. Generated C and other intermediate files are temporary implementation details, not promised outputs. A second concurrent build of the same package is rejected with a clear error; builds of different packages may proceed independently.
+
+Host-filesystem validation details, the remaining manifest schema and diagnostic wording are open. Incremental compilation remains a goal. Git dependencies are planned as described above; remote registries, version-range solving and package publishing are deferred.
 
 `app/main.vo4`
 
@@ -766,7 +825,7 @@ Object pattern bindings use `w_` and remain weak; struct fields bind in declarat
 - Variable reassignment and compound assignment operators.
 - Default arguments, overloads distinguished by parameter type, and method or constructor overloading.
 - C-style `for`, `do`/`while`, and iteration over non-list collections.
-- Package manifest schema and CLI; local dependency field syntax and version-range semantics. Remote registries, remote dependency solving, and publishing are deferred from the initial local-only milestone.
+- Remaining package manifest details, discovery and collision diagnostics, host-filesystem validation, build diagnostics and version-range semantics. Remote registries, remote dependency solving and publishing are deferred from the initial local-only milestone.
 - Exact comment nesting and documentation rules.
 - Explicit nullable struct types and layout queries.
 

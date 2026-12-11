@@ -78,12 +78,14 @@ static const char *c_name(const char *prefix, const char *name) {
 
 static const char *c_symbol(const char *prefix, Token name) {
     Module *module = token_module(name);
+    if (module && module->scope_id)
+        return c_name(prefix, format("%u.%s.%s", module->scope_id, module->name, name.text));
     return c_name(prefix, module && module->name[0] ? format("%s.%s", module->name, name.text) : name.text);
 }
 
 static const char *c_type(Type type) {
     if (type <= -FIRST_STRUCT && has_nullable_storage(type))
-        return format("vo_nullable_enum_%s", c_name("", struct_for_type(-type)->name.text));
+        return format("vo_nullable_enum_%s", c_symbol("", struct_for_type(-type)->name));
     StructType *structure = struct_for_type(type);
     if (structure && structure->enum_type)
         return c_symbol("vo_enum_", structure->name);
@@ -149,7 +151,7 @@ static void emit_enum_type(StructType *enumeration) {
     fprintf(output, "typedef %s %s;\n", enum_backing_c_type(enumeration->enum_backing), type);
     if (has_nullable_storage(-enumeration->type))
         fprintf(output, "typedef struct { uint8_t present; %s value; } vo_nullable_enum_%s;\n",
-                type, c_name("", enumeration->name.text));
+                type, c_symbol("", enumeration->name));
     fprintf(output, "static const struct { const char *name; %s value; } %s[] = {\n",
             type, c_symbol("vo_enum_members_", enumeration->name));
     for (EnumMember *member = enumeration->enum_members; member; member = member->next) {
@@ -665,7 +667,7 @@ static int callable_matches_function(StructType *callable, Function *function) {
 }
 
 static const char *callable_wrapper_name(StructType *callable, Function *function) {
-    return c_name("vo_callable_", format("%s_%s", callable->name.text,
+    return c_name("vo_callable_", format("%s_%s", c_symbol("", callable->name),
                                          function_name(function)));
 }
 
