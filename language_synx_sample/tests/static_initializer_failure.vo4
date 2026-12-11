@@ -1,0 +1,26 @@
+exception Failure {
+    int64 v_code;
+}
+
+class Registry {
+    static Node s_root = new Node();
+}
+
+class Node {
+    int64 v_value;
+    string v_text;
+
+    constructor() {
+        this.v_text = "static" + "failure";
+        throw Failure(13);
+    }
+}
+
+void main() {
+    try {
+        print(Registry.s_root.v_value);
+    } catch (Failure v_error) {
+        print(v_error.v_code);
+    }
+    print(Registry.s_root.v_value);
+}

@@ -1,0 +1,10 @@
+class Counter {
+    static int64 value() {
+        return 1;
+    }
+}
+
+void main() {
+    Counter s_counter = new Counter();
+    print(s_counter.value());
+}

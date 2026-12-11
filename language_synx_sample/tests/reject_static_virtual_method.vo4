@@ -1,0 +1,7 @@
+class Counter {
+    virtual static int64 value() {
+        return 1;
+    }
+}
+
+void main() {}

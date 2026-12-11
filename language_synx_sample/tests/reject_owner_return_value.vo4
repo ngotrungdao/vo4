@@ -1,0 +1,8 @@
+class Node {}
+
+int64 leak() {
+    Node s_node = new Node();
+    return s_node;
+}
+
+void main() {}

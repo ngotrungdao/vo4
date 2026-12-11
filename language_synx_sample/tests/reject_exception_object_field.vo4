@@ -1,0 +1,7 @@
+class Node {}
+
+exception Failure {
+    Node w_node;
+}
+
+void main() {}

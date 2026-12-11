@@ -14,6 +14,12 @@
 static FILE *output;
 static int temporary_id;
 static Function *current_function;
+typedef struct CallableWrapper {
+    StructType *callable;
+    Function *function;
+    struct CallableWrapper *next;
+} CallableWrapper;
+static CallableWrapper *callable_wrappers;
 typedef struct ExceptionContext {
     const char *frame;
     const char *boundary;
@@ -162,6 +168,23 @@ static int managed_struct(Type type) {
     return structure && structure->managed;
 }
 
+static int has_callable_weak_references(StructType *structure) {
+    if (structure->callable_type)
+        return 1;
+    for (Binding *field = structure->fields; field; field = field->next) {
+        StructType *nested = struct_for_type(base_value_type(field->type));
+        if (nested && has_callable_weak_references(nested))
+            return 1;
+    }
+    return 0;
+}
+
+static const char *struct_weak_visitor(Type type) {
+    StructType *structure = struct_for_type(type);
+    return structure && has_callable_weak_references(structure) ?
+           c_symbol("vo_struct_visit_weak_refs_", structure->name) : "NULL";
+}
+
 static int managed_value(Type type) {
     return base_value_type(type) == TEXT || managed_struct(type);
 }
@@ -219,6 +242,7 @@ static Value lower(Expression *e, Type expected);
 static Value expect(Expression *e, Type type);
 static Value lower_template(Expression *e);
 static Type probe_value_type(Expression *input, Type expected);
+static void track_weak(const char *slot);
 static const char *quoted_text(const char *start, const char *end);
 static const char *quoted_source_path(const char *path);
 static const char *struct_place(Expression *e);
@@ -351,8 +375,10 @@ static void track_storage(const char *slot, Type type) {
         track_text(text_slot(slot, type));
     } else if (managed_struct(type)) {
         const char *entry = format("vo_cleanup_%d", ++temporary_id);
-        fprintf(output, "    VoOwner %s;\n    vo_track_value(&%s, &%s, %s);\n", entry, entry, slot,
-                struct_helper(type, "vo_struct_drop_"));
+        fprintf(output, "    VoOwner %s;\n"
+                        "    vo_track_value(&%s, &%s, %s, %s);\n",
+                entry, entry, slot, struct_helper(type, "vo_struct_drop_"),
+                struct_weak_visitor(type));
     }
 }
 
@@ -444,10 +470,47 @@ static const char *target_code(Value value) {
     return value.type == EMBEDDED ? value.code : format("vo_weak_target(%s)", value.code);
 }
 
+static const char *static_field_symbol(Binding *field) {
+    return format("%s_%s", c_symbol("vo_static_", field->declaring_class->name),
+                  c_name("", field->name));
+}
+
+static const char *static_field_getter(Binding *field) {
+    return format("%s_%s", c_symbol("vo_get_static_", field->declaring_class->name),
+                  c_name("", field->name));
+}
+
+static const char *static_field_state(Binding *field) {
+    return format("%s_state", static_field_symbol(field));
+}
+
+static const char *static_field_owner(Binding *field) {
+    return format("%s_owner", static_field_symbol(field));
+}
+
+static const char *static_field_storage_type(Binding *field) {
+    if (field->type == OBJECT && field->list_type < 0)
+        return "VoValueMap *";
+    if (field->type == OBJECT && field->list_type)
+        return "VoEmbeddedList *";
+    if (field->type == OBJECT)
+        return "VoObject *";
+    return c_type(field->type);
+}
+
 static const char *field_code(Expression *e, const char *receiver) {
     Binding *field = resolve_field(e);
+    if (field->static_member)
+        return format("(*%s())", static_field_getter(field));
     return format("((%s *)(%s))->%s", c_symbol("vo_class_", field->declaring_class->name),
                   receiver, c_name("vo_field_", e->token.text));
+}
+
+static const char *callable_field_code(Expression *e, const char *receiver) {
+    Binding *field = resolve_field(e);
+    return format("((%s *)(%s))->%s",
+                  c_symbol("vo_class_", field->declaring_class->name),
+                  receiver, c_name("vo_callback_", field->name));
 }
 
 static Value lower_field(Expression *e) {
@@ -467,6 +530,34 @@ static Value lower_field(Expression *e) {
         }
     }
     Binding *field = resolve_field(e);
+    if (field->callable_signature) {
+        const char *receiver = NULL;
+        if (e->weak_access) {
+            Value weak = lower(e->left, WEAK);
+            receiver = format("vo_target_%d", ++temporary_id);
+            fprintf(output, "    VoObject *%s = %s;\n", receiver, target_code(weak));
+            const char *handle = callable_field_code(e, receiver);
+            return read_storage(field->callable_signature->type,
+                                format("(%s ? %s : (%s){0})", receiver, handle,
+                                       c_type(field->callable_signature->type)));
+        }
+        Binding *local = e->left->kind == VARIABLE ? find_local(e->left->token.text) : NULL;
+        Value parent = local && local->type == OBJECT ?
+                       (Value){c_name("vo_v_", local->name), OBJECT} :
+                       lower(e->left, OBJECT);
+        receiver = parent.code;
+        return read_storage(field->callable_signature->type,
+                            callable_field_code(e, receiver));
+    }
+    if (field->static_member) {
+        if (field->type == WEAK) {
+            Value value = temporary((Value){format("vo_weak_copy(%s)", field_code(e, NULL)), WEAK});
+            track_weak(value.code);
+            return value;
+        }
+        Value value = read_storage(field->type, field_code(e, NULL));
+        return value;
+    }
     const char *receiver;
     const char *result;
     if (!field->declaring_class) {
@@ -478,7 +569,11 @@ static Value lower_field(Expression *e) {
                                                 c_name("vo_field_", field->name)));
     }
     if (!e->weak_access) {
-        result = field_code(e, c_name("vo_v_", e->left->token.text));
+        Binding *local = e->left->kind == VARIABLE ? find_local(e->left->token.text) : NULL;
+        Value parent = local && local->type == OBJECT ?
+                       (Value){c_name("vo_v_", local->name), OBJECT} :
+                       lower(e->left, OBJECT);
+        result = field_code(e, parent.code);
         return read_storage(field->type, result);
     }
     Value weak = lower(e->left, WEAK);
@@ -529,7 +624,9 @@ static const char *acquire_weak(Expression *e, Class *expected, int list_type) {
     if (source->type == OBJECT) {
         if (equal(source->name, "this"))
             fail("constructor 'this' cannot escape");
-        return format("vo_weak_from_owner((VoObject *)%s)", c_name("vo_v_", e->token.text));
+        const char *owner = e->kind == VARIABLE ? c_name("vo_v_", e->token.text) :
+                            lower(e, OBJECT).code;
+        return format("vo_weak_from_owner((VoObject *)%s)", owner);
     }
     if (source->type == EMBEDDED)
         return format("vo_weak_from_owner(%s)", lower(e, EMBEDDED).code);
@@ -551,6 +648,58 @@ static const char *function_name(Function *function) {
         return format("%s_%s", c_symbol("vo_m_", function->owner->name),
                       c_name("method_", function->name.text));
     return format("%s_%u", c_symbol("vo_f_", function->name), parameter_count(function));
+}
+
+static int callable_matches_function(StructType *callable, Function *function) {
+    if (callable->callable_result != function->type)
+        return 0;
+    CallableParameter *signature = callable->callable_parameters;
+    Binding *parameter = function->parameters;
+    for (; signature && parameter; signature = signature->next, parameter = parameter->next) {
+        if (parameter->named_parameter || signature->type != parameter->type)
+            return 0;
+        if (signature->type == WEAK && signature->class_type != parameter->class_type)
+            return 0;
+    }
+    return !signature && !parameter;
+}
+
+static const char *callable_wrapper_name(StructType *callable, Function *function) {
+    return c_name("vo_callable_", format("%s_%s", callable->name.text,
+                                         function_name(function)));
+}
+
+static const char *register_callable_wrapper(StructType *callable, Function *function) {
+    for (CallableWrapper *wrapper = callable_wrappers; wrapper; wrapper = wrapper->next)
+        if (wrapper->callable == callable && wrapper->function == function)
+            return callable_wrapper_name(callable, function);
+    CallableWrapper *wrapper = allocate(sizeof(*wrapper));
+    wrapper->callable = callable;
+    wrapper->function = function;
+    wrapper->next = callable_wrappers;
+    callable_wrappers = wrapper;
+    return callable_wrapper_name(callable, function);
+}
+
+static void emit_callable_wrappers(void) {
+    for (CallableWrapper *wrapper = callable_wrappers; wrapper; wrapper = wrapper->next) {
+        StructType *callable = wrapper->callable;
+        Function *function = wrapper->function;
+        fprintf(output, "static %s %s(VoWeakControl *vo_context",
+                c_type(callable->callable_result),
+                callable_wrapper_name(callable, function));
+        unsigned index = 0;
+        for (CallableParameter *parameter = callable->callable_parameters;
+             parameter; parameter = parameter->next)
+            fprintf(output, ", %s vo_callable_arg_%u", c_type(parameter->type), index++);
+        fputs(") {\n    (void)vo_context;\n    ", output);
+        if (callable->callable_result != VOID)
+            fputs("return ", output);
+        fprintf(output, "%s(", function_name(function));
+        for (index = 0; index < parameter_count(function); index++)
+            fprintf(output, "%svo_callable_arg_%u", index ? ", " : "", index);
+        fputs(");\n}\n\n", output);
+    }
 }
 
 static const char *dispatch_name(Function *root) {
@@ -725,6 +874,23 @@ static Value lower_enum_static_method(Expression *e, StructType *enumeration) {
     Value result = unpack_storage((Value){slot, nullable_enum}, NULL);
     cleanup_to(boundary);
     return result;
+}
+
+static Value lower_class_static_method(Expression *e, Class *class_type) {
+    Function *method = resolve_static_method(e, class_type);
+    const char *boundary = cleanup_mark();
+    const char *arguments = lower_arguments(e->arguments, method, "");
+    const char *call = format("%s(%s)", function_name(method), arguments);
+    Value result = {call, method->type};
+    if (method->type == VOID) {
+        fprintf(output, "    %s;\n", call);
+        result.code = "(void)0";
+    } else {
+        result = temporary(result);
+    }
+    cleanup_to(boundary);
+    this_live = 0;
+    return owned_result(result, NULL);
 }
 
 typedef struct SwitchSubject {
@@ -1739,6 +1905,380 @@ static Value expect(Expression *e, Type type) {
     return value;
 }
 
+static Function *function_for_callable(Token name, StructType *callable) {
+    Function *match = NULL;
+    for (Function *function = functions; function; function = function->next) {
+        if (function->specialization_id ||
+            token_module(function->name) != token_module(name) ||
+            !equal(function->name.text, name.text) ||
+            !callable_matches_function(callable, function))
+            continue;
+        if (match)
+            fail("function reference '%s' is ambiguous for callable '%s'",
+                 name.text, callable->name.text);
+        match = function;
+    }
+    if (match)
+        require_visible(name, match->exported);
+    return match;
+}
+
+static Value lower_callable_call(Expression *e, StructType *callable,
+                                 Binding *binding) {
+    const char *boundary = cleanup_mark();
+    Value target = temporary(expect(e->left, callable->type));
+    const char *arguments = "";
+    CallableParameter *parameter = callable->callable_parameters;
+    Expression *argument = e->arguments;
+    unsigned index = 0;
+    for (; parameter && argument; parameter = parameter->next, argument = argument->next, index++) {
+        if (argument->argument_label)
+            fail("callable arguments do not have names");
+        Value value;
+        if (parameter->type == WEAK) {
+            value = temporary((Value){acquire_weak(argument, parameter->class_type, LIST_NONE), WEAK});
+            track_weak(value.code);
+        } else {
+            Value staged = expect(argument, parameter->type);
+            value = temporary((Value){storage_code(staged, parameter->type, 0), parameter->type});
+        }
+        arguments = format("%s%s%s", arguments, index ? ", " : "", value.code);
+    }
+    if (parameter || argument)
+        fail("callable argument count does not match '%s'", callable->name.text);
+
+    Type result_type = callable->callable_result;
+    int nullable_result = result_type != VOID &&
+                          (!binding || !binding->closure_owner || e->weak_access);
+    if (nullable_result && !nullable_type(base_value_type(result_type)))
+        fail("weak callable result type '%s' cannot be represented as nullable",
+             type_name(result_type));
+    const char *invoke = format("%s.invoke(%s.target%s%s)", target.code,
+                                target.code, *arguments ? ", " : "", arguments);
+    if (result_type == VOID) {
+        if (nullable_result)
+            fprintf(output, "    if (%s.invoke && (!%s.target || vo_weak_target(%s.target))) %s;\n",
+                    target.code, target.code, target.code, invoke);
+        else
+            fprintf(output, "    %s;\n", invoke);
+        cleanup_to(boundary);
+        this_live = 0;
+        return (Value){"(void)0", VOID};
+    }
+
+    const char *storage = temporary((Value){format("(%s){0}", c_type(result_type)),
+                                             result_type}).code;
+    const char *present = temporary((Value){"0", BOOL}).code;
+    if (nullable_result) {
+        fprintf(output, "    if (%s.invoke && (!%s.target || vo_weak_target(%s.target))) {\n"
+                        "        %s = %s;\n        %s = 1;\n    }\n",
+                target.code, target.code, target.code, storage, invoke, present);
+    } else {
+        fprintf(output, "    %s = %s;\n    %s = 1;\n", storage, invoke, present);
+    }
+    cleanup_to(boundary);
+    Value result = owned_result((Value){storage, result_type},
+                                nullable_result ? present : NULL);
+    this_live = 0;
+    return result;
+}
+
+typedef struct ClosureName {
+    const char *text;
+    struct ClosureName *next;
+} ClosureName;
+
+static int closure_name_contains(ClosureName *names, const char *text) {
+    for (; names; names = names->next)
+        if (equal(names->text, text))
+            return 1;
+    return 0;
+}
+
+static void closure_name_add(ClosureName **names, const char *text) {
+    if (closure_name_contains(*names, text))
+        return;
+    ClosureName *name = allocate(sizeof(*name));
+    name->text = text;
+    name->next = *names;
+    *names = name;
+}
+
+static void collect_closure_declarations(Statement *statement, ClosureName **names);
+static void collect_closure_statement_references(Statement *statement,
+                                                 ClosureName **names);
+
+static void collect_closure_expression_declarations(Expression *expression,
+                                                     ClosureName **names) {
+    if (!expression)
+        return;
+    if (expression->kind == LAMBDA)
+        fail("nested closures are not supported yet");
+    collect_closure_expression_declarations(expression->left, names);
+    collect_closure_expression_declarations(expression->right, names);
+    collect_closure_expression_declarations(expression->arguments, names);
+    collect_closure_expression_declarations(expression->named_value, names);
+    for (Expression *argument = expression->next; argument; argument = argument->next)
+        collect_closure_expression_declarations(argument, names);
+    for (SwitchArm *arm = expression->switch_arms; arm; arm = arm->next) {
+        if (arm->pattern && arm->pattern->constant)
+            collect_closure_expression_declarations(arm->pattern->constant, names);
+        collect_closure_expression_declarations(arm->result, names);
+        collect_closure_declarations(arm->body, names);
+    }
+}
+
+static void collect_closure_pattern_declarations(SwitchPattern *pattern,
+                                                 ClosureName **names) {
+    if (!pattern)
+        return;
+    if (pattern->binding.text && pattern->binding.text[0])
+        closure_name_add(names, pattern->binding.text);
+    for (SwitchBinding *binding = pattern->bindings; binding; binding = binding->next)
+        if (strcmp(binding->name.text, "_"))
+            closure_name_add(names, binding->name.text);
+}
+
+static void collect_closure_declarations(Statement *statement, ClosureName **names) {
+    for (; statement; statement = statement->next) {
+        if (statement->kind == DECLARE || statement->kind == OWN ||
+            statement->kind == OBSERVE)
+            closure_name_add(names, statement->token.text);
+        if (statement->kind == FOR_IN) {
+            closure_name_add(names, statement->token.text);
+            if (statement->iteration_value.text)
+                closure_name_add(names, statement->iteration_value.text);
+        }
+        collect_closure_expression_declarations(statement->value, names);
+        collect_closure_expression_declarations(statement->destination, names);
+        collect_closure_declarations(statement->body, names);
+        collect_closure_declarations(statement->alternative, names);
+        collect_closure_declarations(statement->finally_body, names);
+        for (SwitchArm *arm = statement->switch_arms; arm; arm = arm->next) {
+            collect_closure_pattern_declarations(arm->pattern, names);
+            collect_closure_expression_declarations(arm->result, names);
+            collect_closure_declarations(arm->body, names);
+        }
+        for (CatchClause *clause = statement->catches; clause; clause = clause->next) {
+            if (clause->binding.text)
+                closure_name_add(names, clause->binding.text);
+            collect_closure_declarations(clause->body, names);
+        }
+    }
+}
+
+static void collect_closure_references(Expression *expression, ClosureName **names) {
+    if (!expression)
+        return;
+    if (expression->kind == LAMBDA)
+        fail("nested closures are not supported yet");
+    if (expression->kind == VARIABLE)
+        closure_name_add(names, expression->token.text);
+    collect_closure_references(expression->left, names);
+    collect_closure_references(expression->right, names);
+    collect_closure_references(expression->arguments, names);
+    collect_closure_references(expression->named_value, names);
+    for (Expression *argument = expression->next; argument; argument = argument->next)
+        collect_closure_references(argument, names);
+    for (SwitchArm *arm = expression->switch_arms; arm; arm = arm->next) {
+        if (arm->pattern)
+            collect_closure_references(arm->pattern->constant, names);
+        collect_closure_references(arm->result, names);
+        collect_closure_statement_references(arm->body, names);
+    }
+}
+
+static void collect_closure_statement_references(Statement *statement,
+                                                 ClosureName **names) {
+    for (; statement; statement = statement->next) {
+        collect_closure_references(statement->value, names);
+        collect_closure_references(statement->destination, names);
+        collect_closure_statement_references(statement->body, names);
+        collect_closure_statement_references(statement->alternative, names);
+        collect_closure_statement_references(statement->finally_body, names);
+        for (SwitchArm *arm = statement->switch_arms; arm; arm = arm->next) {
+            if (arm->pattern)
+                collect_closure_references(arm->pattern->constant, names);
+            collect_closure_references(arm->result, names);
+            collect_closure_statement_references(arm->body, names);
+        }
+        for (CatchClause *clause = statement->catches; clause; clause = clause->next)
+            collect_closure_statement_references(clause->body, names);
+    }
+}
+
+static Binding *closure_captures(Function *lambda) {
+    ClosureName *declared = NULL, *references = NULL;
+    for (Binding *parameter = lambda->parameters; parameter; parameter = parameter->next)
+        closure_name_add(&declared, parameter->name);
+    collect_closure_declarations(lambda->body, &declared);
+    collect_closure_statement_references(lambda->body, &references);
+    Binding *captures = NULL;
+    Binding **tail = &captures;
+    for (Binding *local = locals; local; local = local->next) {
+        if (!closure_name_contains(references, local->name) ||
+            closure_name_contains(declared, local->name))
+            continue;
+        if (local->type == OBJECT)
+            fail("closure cannot capture strong owner '%s'; capture a weak reference",
+                 local->name);
+        if (local->type == EMBEDDED)
+            fail("closure cannot capture embedded object '%s'; capture a weak reference",
+                 local->name);
+        Binding *capture = allocate(sizeof(*capture));
+        *capture = *local;
+        capture->next = NULL;
+        capture->next_declared = NULL;
+        capture->declaring_class = NULL;
+        capture->static_member = 0;
+        *tail = capture;
+        tail = &capture->next;
+    }
+    return captures;
+}
+
+static Class *prepare_closure(Expression *expression, StructType *callable) {
+    Function *lambda = expression->lambda;
+    if (!lambda)
+        fail("invalid closure literal");
+    if (lambda->closure_type) {
+        if (lambda->closure_signature != callable)
+            fail("closure literal is used with incompatible callable signatures");
+        return lambda->closure_type;
+    }
+    CallableParameter *expected = callable->callable_parameters;
+    Binding *parameter = lambda->parameters;
+    for (; expected && parameter; expected = expected->next, parameter = parameter->next) {
+        if (parameter->named_parameter)
+            fail("closure parameters cannot be named");
+        if (parameter->type == WEAK) {
+            parameter->class_type = reference_class(parameter->class_name, LIST_NONE);
+            require_visible(parameter->class_name, parameter->class_type->exported);
+        }
+        if (parameter->type != expected->type ||
+            (parameter->type == WEAK && parameter->class_type != expected->class_type))
+            fail("closure parameter does not match callable '%s'", callable->name.text);
+    }
+    if (expected || parameter)
+        fail("closure parameter count does not match callable '%s'", callable->name.text);
+    lambda->type = callable->callable_result;
+    lambda->closure_signature = callable;
+    lambda->captures = closure_captures(lambda);
+    lambda->closure_invoke = 1;
+    lambda->static_method = 1;
+    lambda->name.text = format("%s_invoke", lambda->name.text);
+
+    Class *class_type = allocate(sizeof(*class_type));
+    class_type->name = lambda->name;
+    class_type->name.text = format("<closure:%s>", lambda->name.text);
+    class_type->generated_closure = 1;
+    class_type->fields = lambda->captures;
+    class_type->methods = lambda;
+    lambda->owner = class_type;
+    lambda->closure_type = class_type;
+    Class **tail = &classes;
+    while (*tail)
+        tail = &(*tail)->next;
+    *tail = class_type;
+    return class_type;
+}
+
+static Value lower_lambda(Expression *expression, Type expected,
+                          const char *strong_owner_name,
+                          const char **environment_out,
+                          const char **owner_entry_out) {
+    StructType *callable = struct_for_type(base_value_type(expected));
+    if (!callable || !callable->callable_type)
+        fail("closure literal requires an expected callable type");
+    if (strong_owner_name && expression->lambda->closure_signature &&
+        expression->lambda->closure_signature != callable)
+        fail("closure literal is used with incompatible callable signatures");
+    Class *class_type = prepare_closure(expression, callable);
+    const char *owner = strong_owner_name ?
+                        c_name("vo_owner_", strong_owner_name) :
+                        format("vo_lambda_owner_%d", ++temporary_id);
+    const char *environment = strong_owner_name ?
+                              c_name("vo_closure_", strong_owner_name) :
+                              format("vo_lambda_environment_%d", ++temporary_id);
+    const char *environment_type = c_symbol("vo_class_", class_type->name);
+    fprintf(output, "    VoOwner %s;\n"
+                    "    %s *%s = vo_new_owner(&%s, &%s_type);\n",
+            owner, environment_type, environment, owner, environment_type);
+    if (environment_out)
+        *environment_out = environment;
+    if (owner_entry_out)
+        *owner_entry_out = owner;
+    for (Binding *capture = expression->lambda->captures; capture; capture = capture->next) {
+        const char *field = format("%s->%s", environment,
+                                   c_name("vo_field_", capture->name));
+        const char *source = capture->exception_value ?
+                             format("(*%s)", c_name("vo_v_", capture->name)) :
+                             c_name("vo_v_", capture->name);
+        if (capture->type == WEAK) {
+            fprintf(output, "    %s = vo_weak_copy(%s);\n", field, source);
+        } else {
+            Value copy = read_storage(capture->type, source);
+            fprintf(output, "    %s = %s;\n", field,
+                    storage_code(copy, capture->type, 1));
+        }
+    }
+    const char *slot = strong_owner_name ? c_name("vo_v_", strong_owner_name) :
+                       format("vo_lambda_callable_%d", ++temporary_id);
+    fprintf(output, "    %s %s = (%s){.target = vo_weak_from_owner((VoObject *)%s), "
+                    ".invoke = %s};\n",
+            c_type(callable->type), slot, c_type(callable->type), environment,
+            function_name(expression->lambda));
+    track_storage(slot, callable->type);
+    return (Value){slot, callable->type};
+}
+
+static Value lower_embedded_closure_create(Expression *method, Binding *field) {
+    Expression *closure = method->arguments;
+    if (!field->callable_signature || field->type != EMBEDDED)
+        fail("create requires an embedded callable field");
+    if (!closure || closure->next || closure->kind != LAMBDA ||
+        closure->argument_label)
+        fail("embedded callable create requires one closure literal");
+    Expression *field_expression = method->left;
+    Binding *parent = object_binding(field_expression->left);
+    if (!parent || !parent->class_type)
+        fail("embedded callable requires a managed object parent");
+
+    const char *boundary = cleanup_mark();
+    const char *parent_target;
+    const char *held = NULL;
+    if (parent->type == OBJECT) {
+        parent_target = format("(VoObject *)%s", c_name("vo_v_", parent->name));
+    } else {
+        held = temporary((Value){acquire_weak(field_expression->left,
+                                              parent->class_type, parent->list_type), WEAK}).code;
+        track_weak(held);
+        parent_target = format("vo_target_%d", ++temporary_id);
+        fprintf(output, "    VoObject *%s = vo_weak_target(%s);\n", parent_target, held);
+        fprintf(output, "    if (%s) {\n", parent_target);
+    }
+
+    const char *environment = NULL, *owner = NULL;
+    Value callback = lower_lambda(closure, field->callable_signature->type,
+                                  NULL, &environment, &owner);
+    const char *callback_slot = callback.code;
+    const char *parent_field = field_code(field_expression, parent_target);
+    const char *parent_handle = callable_field_code(field_expression, parent_target);
+    drop_storage(parent_handle, field->callable_signature->type);
+    fprintf(output, "    %s = %s(&%s);\n", parent_handle,
+            struct_helper(field->callable_signature->type, "vo_struct_take_"),
+            callback_slot);
+    fprintf(output, "    vo_cleanup_to(&%s);\n", owner);
+    fprintf(output, "    vo_disarm_owner(&%s);\n", owner);
+    fprintf(output, "    vo_commit_child(%s, &%s, (VoObject *)%s);\n",
+            parent_target, parent_field, environment);
+    if (held)
+        fputs("    }\n", output);
+    cleanup_to(boundary);
+    this_live = 0;
+    return (Value){"(void)0", VOID};
+}
+
 /* Probe through the normal expression checker so inference sees the exact
    value type, including nullability. Rewind the staged output before emitting
    the real argument; none of the probe's operations enter the executable. */
@@ -1786,6 +2326,8 @@ static void merge_inferred_type(Type *slot, Type type, Expression *call) {
 Function *infer_generic_call(Expression *call, Type expected, int required) {
     if (call->specialization)
         return call->specialization;
+    if (call->left && call->left->specialization)
+        return call->specialization = call->left->specialization;
     GenericSignature *signature = generic_signature(call->token);
     if (!signature)
         return NULL;
@@ -1953,10 +2495,20 @@ static Value lower(Expression *e, Type expected) {
     switch (e->kind) {
     case SWITCH_EXPRESSION:
         return lower_switch_expression(e, result_context);
+    case LAMBDA:
+        return lower_lambda(e, expected, NULL, NULL, NULL);
     case INDEX:
         return lower_list_operation(e);
     case METHOD: {
+        if (equal(e->token.text, "create") && e->left->kind == FIELD) {
+            Binding *field = resolve_field(e->left);
+            if (field->callable_signature)
+                return lower_embedded_closure_create(e, field);
+        }
         if (e->left->kind == VARIABLE && !find_local(e->left->token.text)) {
+            Class *class_type = find_class(e->left->token);
+            if (class_type)
+                return lower_class_static_method(e, class_type);
             StructType *enumeration = find_struct(e->left->token);
             if (enumeration && enumeration->enum_type)
                 return lower_enum_static_method(e, enumeration);
@@ -2038,8 +2590,20 @@ static Value lower(Expression *e, Type expected) {
         }
     case VARIABLE: {
         Binding *local = find_local(text);
-        if (!local)
+        if (!local) {
+            StructType *callable = struct_for_type(expected);
+            if (callable && callable->callable_type) {
+                Function *function = function_for_callable(e->token, callable);
+                if (!function)
+                    fail("function '%s' does not match callable '%s'",
+                         text, callable->name.text);
+                return (Value){format("(%s){.target = NULL, .invoke = %s}",
+                                      c_type(callable->type),
+                                      register_callable_wrapper(callable, function)),
+                               callable->type};
+            }
             fail("unknown variable '%s'", text);
+        }
         if (is_struct_this(e) && current_struct->enum_type)
             return read_storage(current_struct->type, struct_this_code());
         if (is_struct_this(e))
@@ -2050,7 +2614,17 @@ static Value lower(Expression *e, Type expected) {
                             format("(*%s)", c_name("vo_v_", text)) : c_name("vo_v_", text));
     }
     case CALL: {
-        StructType *structure = e->specialization ? NULL : find_struct(e->token);
+        Binding *callee_binding = e->left && e->left->kind == VARIABLE ?
+                                  find_local(e->left->token.text) : NULL;
+        StructType *callee_type = struct_for_type(callee_binding ? callee_binding->type :
+                                                   e->left ? hint(e->left) : INVALID);
+        if (callee_type && callee_type->callable_type)
+            return lower_callable_call(e, callee_type, callee_binding);
+        if (callee_binding)
+            fail("variable '%s' is not callable", callee_binding->name);
+        Token constructor = e->left && e->left->kind == VARIABLE ?
+                            e->left->token : e->token;
+        StructType *structure = e->specialization ? NULL : find_struct(constructor);
         if (structure) {
             require_visible(e->token, structure->exported);
             return lower_struct_literal(e, structure);
@@ -2361,12 +2935,16 @@ static void named_signature(Function *function, const char *name) {
         return;
     }
     fprintf(output, "%s %s(", c_type(function->type), name);
-    if (function->struct_owner && !function->static_method) {
+    if (function->closure_invoke) {
+        fputs("VoWeakControl *vo_closure_arg", output);
+        if (function->parameters)
+            fputs(", ", output);
+    } else if (function->struct_owner && !function->static_method) {
         fprintf(output, "%s %svo_struct_receiver",
                 c_type(function->struct_owner->type), direct_struct_receiver(function) ? "*" : "");
         if (function->parameters)
             fputs(", ", output);
-    } else if (function->owner) {
+    } else if (function->owner && !function->static_method) {
         if (function == function->owner->constructor)
             fprintf(output, "%s *vo_this_arg", c_symbol("vo_class_", function->owner->name));
         else
@@ -2400,7 +2978,7 @@ static void emit_virtual_dispatch(Function *root) {
           "    for (const VoTypeInfo *type = receiver->type; type; type = type->base_type) {\n", output);
     for (Class *class_type = classes; class_type; class_type = class_type->next) {
         Function *method = find_method(class_type, root->name.text);
-        if (!method || method->abstract_method || class_type->interface_type)
+        if (!method || method->static_method || method->abstract_method || class_type->interface_type)
             continue;
         if (root->owner->interface_type) {
             if (class_type->abstract_class || !implements_interface(class_type, root->owner))
@@ -2457,6 +3035,8 @@ static void emit_assignment(Statement *s) {
     }
     if (destination->kind == FIELD) {
         binding = resolve_field(destination);
+        if (binding->static_member && binding->type == OBJECT)
+            fail("cannot reassign static strong property '%s'", binding->name);
         if (!binding->declaring_class) {
             StructType *structure = struct_for_type(hint(destination->left));
             if (structure && structure->exception_type)
@@ -2950,6 +3530,15 @@ static int lower_block(Function *function, Statement *body, LoopBoundary *loop_b
             this_live = 0;
             break;
         case OWN: {
+            StructType *owned_type = struct_for_type(s->type);
+            if (owned_type && owned_type->callable_type) {
+                if (!s->value || s->value->kind != LAMBDA)
+                    fail("strong callable local '%s' requires a closure literal", name);
+                lower_lambda(s->value, s->type, name, NULL, NULL);
+                bind(name, s->type);
+                locals->closure_owner = 1;
+                break;
+            }
             Class *class_type = reference_class(s->class_name, s->list_type);
             const char *type_name;
             const char *owner_name;
@@ -3005,6 +3594,12 @@ static int lower_block(Function *function, Statement *body, LoopBoundary *loop_b
         case DECLARE: {
             const char *slot = c_name("vo_v_", name);
             int owns_storage = managed_value(s->type);
+            StructType *declared_type = struct_for_type(s->type);
+            if (s->value && s->value->kind == LAMBDA &&
+                (!declared_type || !declared_type->callable_type))
+                fail("closure literal requires a callable type");
+            if (s->value && s->value->kind == LAMBDA)
+                fail("capturing closure local '%s' must be declared with s_ ownership", name);
             if (s->type == VOID)
                 fail("variable '%s' cannot have type void", name);
             if (owns_storage) {
@@ -3038,6 +3633,13 @@ static int lower_block(Function *function, Statement *body, LoopBoundary *loop_b
         case RETURN:
             if (finally_depth)
                 fail("return is not permitted inside a finally block");
+            if (s->value && s->value->kind == LAMBDA)
+                fail("capturing closures cannot be returned");
+            if (s->value && s->value->kind == VARIABLE) {
+                Binding *returned = find_local(s->value->token.text);
+                if (returned && returned->closure_owner)
+                    fail("capturing closure owner '%s' cannot be returned", returned->name);
+            }
             if (function->type == VOID && !s->value) {
                 emit_exception_unwind_until(NULL, NULL, VOID);
                 fputs("    vo_exception_frame_pop(&vo_function_exception);\n", output);
@@ -3102,9 +3704,15 @@ static void lower_function(Function *function) {
     current_class = function->owner;
     current_struct = function->struct_owner;
     current_function = function;
-    this_live = function->owner && !constructing;
+    this_live = function->owner && !constructing && !function->static_method;
     signature(function);
-    fputs(" {\n"
+    fputs(" {\n", output);
+    if (is_entry(function))
+        fputs("    if (atexit(vo_cleanup_statics) != 0) {\n"
+              "        fputs(\"VO4 could not register static cleanup\\n\", stderr);\n"
+              "        vo_cleanup_and_exit();\n"
+              "    }\n", output);
+    fputs(
           "    VoOwner *vo_function_scope = vo_owners;\n"
           "    VoExceptionFrame vo_function_exception;\n"
           "    vo_exception_frame_push(&vo_function_exception, vo_function_scope);\n"
@@ -3113,9 +3721,34 @@ static void lower_function(Function *function) {
           "        vo_exception_forward();\n"
           "        abort();\n"
           "    }\n", output);
+    if (function->closure_invoke) {
+        const char *environment = "vo_closure_environment";
+        const char *type = c_symbol("vo_class_", function->closure_type->name);
+        fprintf(output, "    %s *%s = (%s *)vo_weak_target(vo_closure_arg);\n"
+                        "    if (!%s) abort();\n",
+                type, environment, type, environment);
+        for (Binding *capture = function->captures; capture; capture = capture->next) {
+            const char *slot = c_name("vo_v_", capture->name);
+            const char *source = format("%s->%s", environment,
+                                        c_name("vo_field_", capture->name));
+            bind(capture->name, capture->type);
+            locals->class_type = capture->class_type;
+            locals->list_type = capture->list_type;
+            locals->exception_value = capture->exception_value;
+            if (capture->type == WEAK) {
+                fprintf(output, "    VoWeakControl *%s = vo_weak_copy(%s);\n", slot, source);
+                track_weak(slot);
+            } else {
+                Value copy = read_storage(capture->type, source);
+                fprintf(output, "    %s %s = %s;\n", c_type(capture->type), slot,
+                        storage_code(copy, capture->type, 1));
+                track_storage(slot, capture->type);
+            }
+        }
+    }
     if (current_struct && !function->static_method)
         bind("this", current_struct->type);
-    if (function->owner && !constructing) {
+    if (function->owner && !constructing && !function->static_method) {
         const char *slot = c_name("vo_v_", "this");
         bind("this", WEAK);
         locals->class_type = function->owner;
@@ -3224,12 +3857,76 @@ static void emit_managed_struct(StructType *structure, const char *name) {
     fprintf(output, "static %s %s(%s *slot) {\n    %s value = *slot;\n"
                     "    *slot = (%s){0};\n    return value;\n}\n\n",
             name, struct_helper(type, "vo_struct_take_"), name, name, name);
+    if (has_callable_weak_references(structure)) {
+        fprintf(output, "static void %s(void *payload, VoWeakReferenceVisitor visit) {\n"
+                        "    %s *value = payload;\n",
+                struct_weak_visitor(type), name);
+        for (Binding *field = structure->fields; field; field = field->next) {
+            StructType *nested = struct_for_type(base_value_type(field->type));
+            if (nested && has_callable_weak_references(nested))
+                fprintf(output, "    %s(&value->%s, visit);\n",
+                        struct_weak_visitor(nested->type), c_name("vo_field_", field->name));
+        }
+        fputs("}\n\n", output);
+    }
+}
+
+static void emit_callable_type(StructType *callable, const char *name) {
+    fprintf(output, "typedef struct %s {\n"
+                    "    VoWeakControl *target;\n"
+                    "    %s (*invoke)(VoWeakControl *",
+            name, c_type(callable->callable_result));
+    for (CallableParameter *parameter = callable->callable_parameters;
+         parameter; parameter = parameter->next)
+        fprintf(output, ", %s", c_type(parameter->type));
+    fprintf(output, ");\n} %s;\n", name);
+
+    fprintf(output, "static void %s(void *payload) {\n"
+                    "    %s *value = payload;\n"
+                    "    vo_weak_release(value->target);\n"
+                    "    *value = (%s){0};\n"
+                    "}\n\n",
+            struct_helper(callable->type, "vo_struct_drop_"), name, name);
+    fprintf(output, "static int %s(%s *destination, const %s *source) {\n"
+                    "    %s staged = *source;\n"
+                    "    if (staged.target && !vo_weak_retain(staged.target)) return 0;\n"
+                    "    %s(destination);\n"
+                    "    *destination = staged;\n"
+                    "    return 1;\n"
+                    "}\n\n",
+            struct_helper(callable->type, "vo_struct_try_copy_"), name, name, name,
+            struct_helper(callable->type, "vo_struct_drop_"));
+    fprintf(output, "static %s %s(%s source) {\n"
+                    "    %s copy = {0};\n"
+                    "    if (!%s(&copy, &source)) vo_weak_failure();\n"
+                    "    return copy;\n"
+                    "}\n\n",
+            name, struct_helper(callable->type, "vo_struct_copy_"), name, name,
+            struct_helper(callable->type, "vo_struct_try_copy_"));
+    fprintf(output, "static %s %s(%s *slot) {\n"
+                    "    %s value = *slot;\n"
+                    "    *slot = (%s){0};\n"
+                    "    return value;\n"
+                    "}\n\n",
+            name, struct_helper(callable->type, "vo_struct_take_"), name, name, name);
+    fprintf(output, "static int %s(%s left, %s right) {\n"
+                    "    return left.target == right.target && left.invoke == right.invoke;\n"
+                    "}\n\n",
+            c_symbol("vo_struct_equal_", callable->name), name, name);
+    fprintf(output, "static void %s(void *payload, VoWeakReferenceVisitor visit) {\n"
+                    "    visit(((%s *)payload)->target);\n"
+                    "}\n\n",
+            struct_weak_visitor(callable->type), name);
 }
 
 static void emit_struct(StructType *structure) {
     if (structure->enum_type)
         return;
     const char *name = c_type(structure->type);
+    if (structure->callable_type) {
+        emit_callable_type(structure, name);
+        return;
+    }
     fprintf(output, "typedef struct %s {\n", name);
     if (!structure->fields)
         fputs("    uint8_t empty;\n", output);
@@ -3348,6 +4045,134 @@ static void emit_map_type(MapType *type) {
     fputs("};\n\n", output);
 }
 
+static void emit_static_declarations(void) {
+    for (Class *class_type = classes; class_type; class_type = class_type->next) {
+        for (Binding *field = class_type->static_fields; field; field = field->next) {
+            const char *storage = static_field_storage_type(field);
+            fprintf(output, "static %s %s;\n"
+                            "static uint8_t %s;\n"
+                            "static %s *%s(void);\n",
+                    storage, static_field_symbol(field), static_field_state(field),
+                    storage, static_field_getter(field));
+            if (field->type == OBJECT || field->type == WEAK || managed_value(field->type))
+                fprintf(output, "static VoOwner %s;\n", static_field_owner(field));
+        }
+    }
+    fputc('\n', output);
+}
+
+static void emit_static_initializer(Binding *field) {
+    const char *storage = static_field_symbol(field);
+    const char *state = static_field_state(field);
+    const char *owner = static_field_owner(field);
+    fprintf(output, "static %s *%s(void) {\n"
+                    "    if (%s == 2) return &%s;\n"
+                    "    if (%s) {\n"
+    "        if (%s == 1)\n"
+    "            fputs(\"VO4 static property initialization cycle: %s.%s\\n\", stderr);\n"
+    "        else\n"
+    "            fputs(\"VO4 static property initialization previously failed: %s.%s\\n\", stderr);\n"
+                    "        vo_cleanup_and_exit();\n"
+                    "    }\n"
+                    "    %s = 1;\n"
+                    "    VoOwner *vo_static_boundary = vo_owners;\n"
+                    "    VoExceptionFrame vo_static_exception;\n"
+                    "    vo_exception_frame_push(&vo_static_exception, vo_static_boundary);\n"
+                    "    if (setjmp(vo_static_exception.target) != 0) {\n"
+                    "        %s = 3;\n"
+                    "        vo_exception_frame_pop(&vo_static_exception);\n"
+                    "        vo_exception_forward();\n"
+                    "        abort();\n"
+                    "    }\n",
+            static_field_storage_type(field), static_field_getter(field),
+            state, storage, state, state, field->declaring_class->name.text, field->name,
+            field->declaring_class->name.text, field->name, state, state);
+
+    if (field->type == OBJECT) {
+        Expression *initial = field->initializer;
+        const char *object = format("vo_static_object_%u", (unsigned)++temporary_id);
+        const char *constructor_scope = cleanup_mark();
+        fprintf(output, "    VoOwner vo_static_staged_owner;\n");
+        if (field->list_type < 0) {
+            fprintf(output, "    VoValueMap *%s = vo_map_new_owner(&vo_static_staged_owner, &vo_map_type_%d);\n",
+                    object, -field->list_type);
+        } else if (field->list_type >= LIST_WEAK) {
+            fprintf(output, "    VoEmbeddedList *%s = vo_list_new_stored(&vo_static_staged_owner, %s);\n",
+                    object, list_storage_arguments(field->list_type));
+        } else if (field->list_type) {
+            fprintf(output, "    VoEmbeddedList *%s = vo_list_new_owner(&vo_static_staged_owner, &%s_type);\n",
+                    object, c_symbol("vo_class_", field->class_type->name));
+        } else {
+            Class *actual = reference_class(initial->token, initial->list_type);
+            fprintf(output, "    VoObject *%s = vo_new_owner(&vo_static_staged_owner, &%s_type);\n",
+                    object, c_symbol("vo_class_", actual->name));
+            emit_class_field_defaults(actual, format("((%s *)%s)",
+                                     c_symbol("vo_class_", actual->name), object));
+            if (actual->constructor) {
+                const char *arguments = constructor_arguments(actual, 0, initial->arguments);
+                call_constructor(actual, format("(%s *)%s", c_symbol("vo_class_", actual->name), object),
+                                 arguments);
+            } else if (initial->arguments) {
+                fail("this constructor expects no arguments");
+            }
+        }
+        fprintf(output, "    %s = %s;\n"
+                        "    vo_disarm_owner(&vo_static_staged_owner);\n"
+                        "    vo_track_static_owner(&%s, (VoObject *)%s);\n",
+                storage, object, owner, object);
+        cleanup_to(constructor_scope);
+    } else {
+        if (field->type == WEAK) {
+            fprintf(output, "    vo_track_static_weak(&%s, &%s);\n", owner, storage);
+        } else if (base_value_type(field->type) == TEXT) {
+            fprintf(output, "    vo_track_static_text(&%s, &(%s));\n", owner,
+                    text_slot(storage, field->type));
+        } else if (managed_struct(field->type)) {
+            fprintf(output, "    vo_track_static_value(&%s, &%s, %s, %s);\n", owner, storage,
+                    struct_helper(field->type, "vo_struct_drop_"),
+                    struct_weak_visitor(field->type));
+        }
+
+        if (field->initializer) {
+            const char *boundary = cleanup_mark();
+            if (field->type == WEAK) {
+                const char *initial = acquire_weak(field->initializer, field->class_type,
+                                                   field->list_type);
+                fprintf(output, "    %s = %s;\n", storage, initial);
+            } else {
+                Value initial = expect(field->initializer, field->type);
+                fprintf(output, "    %s = %s;\n", storage,
+                        storage_code(initial, field->type, 1));
+            }
+            cleanup_to(boundary);
+        } else if (value_default_code(field->type)) {
+            fprintf(output, "    %s = %s;\n", storage, value_default_code(field->type));
+        }
+    }
+
+    fprintf(output, "    %s = 2;\n"
+                    "    vo_exception_frame_pop(&vo_static_exception);\n"
+                    "    return &%s;\n"
+                    "}\n\n",
+            state, storage);
+}
+
+static void emit_static_initializers(void) {
+    for (Class *class_type = classes; class_type; class_type = class_type->next) {
+        current_class = class_type;
+        current_struct = NULL;
+        current_function = NULL;
+        reset_bindings();
+        for (Binding *field = class_type->static_fields; field; field = field->next) {
+            locate(field->class_name.text ? field->class_name : class_type->name);
+            emit_static_initializer(field);
+        }
+    }
+    current_class = NULL;
+    current_struct = NULL;
+    current_function = NULL;
+}
+
 static void lower_program_functions(void) {
     StructType **next_struct = &struct_layouts;
     Class **next_class = &classes;
@@ -3393,19 +4218,18 @@ static void lower_program_functions(void) {
 }
 
 void emit_program(FILE *destination) {
-    /* Inferred specializations can introduce new C prototypes and collection
-       descriptors. Lower the bodies before writing the declaration section. */
-    FILE *bodies = NULL;
+    /* Lowering can discover closure classes, callback adapters, and generic
+       specializations; all are needed by the declaration section. */
+    FILE *bodies;
     long body_size = 0;
     temporary_id = 0;
-    if (has_generic_functions()) {
-        bodies = open_function_output();
-        output = bodies;
-        lower_program_functions();
-        body_size = ftell(bodies);
-        if (body_size < 0 || fflush(bodies) || ferror(bodies))
-            fail("could not write temporary C output");
-    }
+    callable_wrappers = NULL;
+    bodies = open_function_output();
+    output = bodies;
+    lower_program_functions();
+    body_size = ftell(bodies);
+    if (body_size < 0 || fflush(bodies) || ferror(bodies))
+        fail("could not write temporary C output");
     output = destination;
     fputs(vo4_object_runtime, output);
     fputs(vo4_string_runtime, output);
@@ -3445,11 +4269,17 @@ void emit_program(FILE *destination) {
             fprintf(output, "    %s base;\n", base);
         else
             fputs("    VoObject header;\n", output);
-        for (Binding *field = class_type->fields; field; field = field->next)
+        for (Binding *field = class_type->fields; field; field = field->next) {
             fprintf(output, "    %s %s;\n", c_type(field->type), c_name("vo_field_", field->name));
+            if (field->callable_signature)
+                fprintf(output, "    %s %s;\n",
+                        c_type(field->callable_signature->type),
+                        c_name("vo_callback_", field->name));
+        }
         fprintf(output, "} %s;\n", name);
         for (Binding *field = class_type->fields; field; field = field->next) {
-            if (field->type != WEAK && !managed_value(field->type))
+            if (field->type != WEAK && !managed_value(field->type) &&
+                !field->callable_signature)
                 continue;
             if (equal(release, "NULL")) {
                 release = c_symbol("vo_release_fields_", class_type->name);
@@ -3459,6 +4289,9 @@ void emit_program(FILE *destination) {
             const char *slot = format("object->%s", c_name("vo_field_", field->name));
             if (field->type == WEAK)
                 fprintf(output, "    vo_weak_release(%s);\n", slot);
+            else if (field->callable_signature)
+                drop_storage(format("object->%s", c_name("vo_callback_", field->name)),
+                             field->callable_signature->type);
             else
                 drop_storage(slot, field->type);
         }
@@ -3466,16 +4299,25 @@ void emit_program(FILE *destination) {
             fputs("}\n", output);
         const char *visit = "NULL";
         for (Binding *field = class_type->fields; field; field = field->next)
-            if (field->type == WEAK) {
+            if (field->type == WEAK || field->callable_signature ||
+                !equal(struct_weak_visitor(field->type), "NULL")) {
                 visit = c_symbol("vo_visit_weak_refs_", class_type->name);
                 fprintf(output, "#ifdef VO4_RUNTIME_VALIDATE\n"
                                 "static void %s(VoObject *header, VoWeakReferenceVisitor visit) {\n"
                                 "    %s *object = (%s *)header;\n",
                         visit, name, name);
-                for (Binding *weak_field = class_type->fields; weak_field; weak_field = weak_field->next)
+                for (Binding *weak_field = class_type->fields; weak_field; weak_field = weak_field->next) {
                     if (weak_field->type == WEAK)
                         fprintf(output, "    visit(object->%s);\n",
                                 c_name("vo_field_", weak_field->name));
+                    else if (weak_field->callable_signature)
+                        fprintf(output, "    visit(object->%s.target);\n",
+                                c_name("vo_callback_", weak_field->name));
+                    else if (!equal(struct_weak_visitor(weak_field->type), "NULL"))
+                        fprintf(output, "    %s(&object->%s, visit);\n",
+                                struct_weak_visitor(weak_field->type),
+                                c_name("vo_field_", weak_field->name));
+                }
                 fputs("}\n#endif\n", output);
                 break;
             }
@@ -3487,6 +4329,7 @@ void emit_program(FILE *destination) {
                         "#endif\n\n",
                 name, name, release, base ? format("&%s_type", base) : "NULL");
     }
+    emit_static_declarations();
     for (Function *function = functions; function; function = function->next) {
         signature(function);
         fputs(";\n", output);
@@ -3513,23 +4356,21 @@ void emit_program(FILE *destination) {
             fputs(";\n", output);
         }
     }
+    emit_callable_wrappers();
     fputc('\n', output);
     for (Class *class_type = classes; class_type; class_type = class_type->next)
         for (Function *method = class_type->methods; method; method = method->next)
             if (method->virtual_root == method)
                 emit_virtual_dispatch(method);
-    if (bodies) {
-        if (fseek(bodies, 0, SEEK_SET))
-            fail("could not read temporary C output");
-        char buffer[8192];
-        while (body_size) {
-            size_t size = body_size > (long)sizeof(buffer) ? sizeof(buffer) : (size_t)body_size;
-            if (fread(buffer, 1, size, bodies) != size || fwrite(buffer, 1, size, output) != size)
-                fail("could not copy generated C function bodies");
-            body_size -= (long)size;
-        }
-    } else {
-        lower_program_functions();
+    emit_static_initializers();
+    if (fseek(bodies, 0, SEEK_SET))
+        fail("could not read temporary C output");
+    char buffer[8192];
+    while (body_size) {
+        size_t size = body_size > (long)sizeof(buffer) ? sizeof(buffer) : (size_t)body_size;
+        if (fread(buffer, 1, size, bodies) != size || fwrite(buffer, 1, size, output) != size)
+            fail("could not copy generated C function bodies");
+        body_size -= (long)size;
     }
 
     if (fflush(output) || ferror(output))

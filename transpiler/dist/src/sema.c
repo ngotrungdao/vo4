@@ -29,7 +29,7 @@ int map_key_supported(Type type) {
     if (type == INTEGER || type == BOOL || type == TEXT)
         return 1;
     StructType *structure = struct_for_type(type);
-    if (!structure)
+    if (!structure || structure->callable_type)
         return 0;
     for (Binding *field = structure->fields; field; field = field->next)
         if (!map_key_supported(field->type))
@@ -300,6 +300,14 @@ static Binding *find_field(Class *owner, const char *name) {
     return NULL;
 }
 
+static Binding *find_static_field(Class *owner, const char *name) {
+    for (; owner; owner = owner->base)
+        for (Binding *field = owner->static_fields; field; field = field->next)
+            if (equal(field->name, name))
+                return field;
+    return NULL;
+}
+
 static void check_member_access(Class *owner, const char *name, const char *kind, int protected_member) {
     if (name[0] == '_' && current_class != owner)
         fail("%s '%s' is private", kind, name);
@@ -316,6 +324,19 @@ Function *resolve_method(Expression *e, Binding *receiver) {
     method = find_method(receiver->class_type, e->token.text);
     if (!method)
         fail("class '%s' has no method '%s'", receiver->class_type->name.text, e->token.text);
+    if (method->static_method)
+        fail("static method '%s' must be called on its class", method->name.text);
+    check_member_access(method->owner, method->name.text, "method", method->protected_member);
+    return method;
+}
+
+Function *resolve_static_method(Expression *e, Class *owner) {
+    require_visible(e->left->token, owner->exported);
+    Function *method = find_method(owner, e->token.text);
+    if (!method)
+        fail("class '%s' has no static method '%s'", owner->name.text, e->token.text);
+    if (!method->static_method)
+        fail("instance method '%s' requires an object receiver", method->name.text);
     check_member_access(method->owner, method->name.text, "method", method->protected_member);
     return method;
 }
@@ -422,6 +443,19 @@ Binding *resolve_list_receiver(Expression *e) {
 }
 
 Binding *resolve_field(Expression *e) {
+    if (e->left->kind == VARIABLE && !find_local(e->left->token.text)) {
+        Class *class_type = find_class(e->left->token);
+        if (class_type) {
+            require_visible(e->left->token, class_type->exported);
+            Binding *field = find_static_field(class_type, e->token.text);
+            if (!field)
+                fail("class '%s' has no static property '%s'", class_type->name.text, e->token.text);
+            if (e->weak_access)
+                fail("static properties use '.'");
+            check_member_access(field->declaring_class, field->name, "property", field->protected_member);
+            return field;
+        }
+    }
     Binding *owner = lookup_binding(e->left);
     StructType *structure = struct_for_type(owner ? owner->type : hint(e->left));
     if (structure) {
@@ -444,6 +478,8 @@ Binding *resolve_field(Expression *e) {
         fail("use '%s' for %s field access", owner->type == OBJECT ? "." : "?.",
              owner->type == WEAK ? "weak" : owner->type == EMBEDDED ? "embedded" : "strong");
     Binding *field = find_field(owner->class_type, e->token.text);
+    if (!field && find_static_field(owner->class_type, e->token.text))
+        fail("static property '%s' must be accessed on its class", e->token.text);
     if (!field)
         fail("class '%s' has no field '%s'", owner->class_type->name.text, e->token.text);
     check_member_access(field->declaring_class, field->name, "field", field->protected_member);
@@ -513,7 +549,15 @@ Type hint(Expression *e) {
                list_type == LIST_WEAK ? WEAK : EMBEDDED;
     }
     case METHOD: {
+        if (equal(e->token.text, "create") && e->left->kind == FIELD) {
+            Binding *field = resolve_field(e->left);
+            if (field->callable_signature && field->type == EMBEDDED)
+                return VOID;
+        }
         if (e->left->kind == VARIABLE && !find_local(e->left->token.text)) {
+            Class *class_type = find_class(e->left->token);
+            if (class_type)
+                return base_value_type(resolve_static_method(e, class_type)->type);
             StructType *enumeration = find_struct(e->left->token);
             if (enumeration && enumeration->enum_type) {
                 Function *method = resolve_enum_static_method(e, enumeration);
@@ -567,6 +611,9 @@ Type hint(Expression *e) {
         return local ? base_value_type(local->type) : INVALID;
     case FIELD:
         if (e->left->kind == VARIABLE && !find_local(e->left->token.text)) {
+            Class *class_type = find_class(e->left->token);
+            if (class_type)
+                return base_value_type(resolve_field(e)->type);
             StructType *enumeration = find_struct(e->left->token);
             if (find_enum_member(enumeration, e->token.text)) {
                 require_visible(e->left->token, enumeration->exported);
@@ -575,8 +622,19 @@ Type hint(Expression *e) {
             if (enumeration && enumeration->enum_type && equal(e->token.text, "count"))
                 return INTEGER;
         }
-        return base_value_type(resolve_field(e)->type);
+        Binding *field = resolve_field(e);
+        return field->callable_signature ? field->callable_signature->type :
+               base_value_type(field->type);
     case CALL: {
+        local = e->left && e->left->kind == VARIABLE ?
+                find_local(e->left->token.text) : NULL;
+        StructType *callable = struct_for_type(local ? local->type :
+                                                e->left ? hint(e->left) : INVALID);
+        if (callable && callable->callable_type) {
+            Type result = callable->callable_result;
+            return result != VOID && (!local || !local->closure_owner || e->weak_access) ?
+                   nullable_type(result) : base_value_type(result);
+        }
         StructType *structure = e->specialization ? NULL : find_struct(e->token);
         if (structure) {
             require_visible(e->token, structure->exported);
@@ -601,6 +659,8 @@ Type hint(Expression *e) {
             if (result)
                 return result;
         }
+        return INVALID;
+    case LAMBDA:
         return INVALID;
     }
     return INVALID;
@@ -680,6 +740,11 @@ static void validate_inheritance(Class *class_type) {
         if (find_field(base, field->name) || find_method(base, field->name))
             fail("field '%s' conflicts with an inherited member", field->name);
     }
+    for (Binding *field = class_type->static_fields; field; field = field->next) {
+        if (find_field(base, field->name) || find_static_field(base, field->name) ||
+            find_method(base, field->name))
+            fail("static property '%s' conflicts with an inherited member", field->name);
+    }
     for (Function *method = class_type->methods; method; method = method->next) {
         Function *inherited = find_method(base, method->name.text);
         locate(method->name);
@@ -691,6 +756,8 @@ static void validate_inheritance(Class *class_type) {
             fail("abstract method '%s' requires an abstract class", method->name.text);
         if (find_field(base, method->name.text))
             fail("method '%s' conflicts with an inherited member", method->name.text);
+        if (find_static_field(base, method->name.text))
+            fail("method '%s' conflicts with an inherited static property", method->name.text);
         if (method->declares_override) {
             if (!inherited || !inherited->virtual_root)
                 fail("method '%s' has no virtual base method to override", method->name.text);
@@ -735,7 +802,7 @@ static void validate_contracts(Class *class_type) {
         for (InterfaceLink *link = ancestor->interfaces; link; link = link->next) {
             for (Function *required = link->type->methods; required; required = required->next) {
                 Function *implementation = find_method(class_type, required->name.text);
-                if (implementation && (implementation->protected_member ||
+                if (implementation && (implementation->static_method || implementation->protected_member ||
                     !same_signature(implementation, required)))
                     fail("method '%s' must be public and match interface '%s'", required->name.text,
                          link->type->name.text);
@@ -766,6 +833,32 @@ static void validate_structs(void) {
             find_function(structure->name) ||
             equal(structure->name.text, "print"))
             fail("struct '%s' conflicts with another declaration", structure->name.text);
+        if (structure->callable_type) {
+            Type result = base_value_type(structure->callable_result);
+            StructType *result_type = struct_for_type(result);
+            if (structure->callable_result != VOID &&
+                (structure->callable_result < INTEGER ||
+                 (structure->callable_result > TEXT && !result_type) ||
+                 (result_type && result_type->exception_type)))
+                fail("callable '%s' must return void or a value type",
+                     structure->name.text);
+            for (CallableParameter *parameter = structure->callable_parameters;
+                 parameter; parameter = parameter->next) {
+                if (parameter->type == WEAK) {
+                    parameter->class_type = reference_class(parameter->class_name, LIST_NONE);
+                    require_visible(parameter->class_name, parameter->class_type->exported);
+                } else {
+                    StructType *parameter_type = struct_for_type(base_value_type(parameter->type));
+                    if (parameter->type < INTEGER ||
+                        (parameter->type > TEXT && !parameter_type) ||
+                        (parameter_type && parameter_type->exception_type))
+                        fail("callable '%s' parameters must be value types or weak object references",
+                             structure->name.text);
+                }
+            }
+            remaining++;
+            continue;
+        }
         for (Binding *field = structure->fields; field; field = field->next) {
             Type type = base_value_type(field->type);
             StructType *field_type = struct_for_type(type);
@@ -798,13 +891,26 @@ static void validate_structs(void) {
         for (StructType *structure = structs; structure; structure = structure->next) {
             if (structure->ordered)
                 continue;
-            Binding *field;
-            for (field = structure->fields; field; field = field->next) {
+            int unresolved = 0;
+            for (Binding *field = structure->fields; field; field = field->next) {
                 StructType *dependency = struct_for_type(field->type);
-                if (dependency && !dependency->ordered)
+                if (dependency && !dependency->ordered) {
+                    unresolved = 1;
                     break;
+                }
             }
-            if (!field) {
+            if (!unresolved && structure->callable_type) {
+                StructType *dependency = struct_for_type(base_value_type(structure->callable_result));
+                if (dependency && !dependency->ordered)
+                    unresolved = 1;
+                for (CallableParameter *parameter = structure->callable_parameters;
+                     !unresolved && parameter; parameter = parameter->next) {
+                    dependency = struct_for_type(base_value_type(parameter->type));
+                    if (dependency && !dependency->ordered)
+                        unresolved = 1;
+                }
+            }
+            if (!unresolved) {
                 for (Binding *member = structure->fields; member; member = member->next) {
                     StructType *nested = struct_for_type(member->type);
                     if (base_value_type(member->type) == TEXT || (nested && nested->managed))
@@ -812,6 +918,8 @@ static void validate_structs(void) {
                 }
                 if (structure->enum_type)
                     structure->managed = 0;
+                if (structure->callable_type)
+                    structure->managed = 1;
                 if (structure->managed && structure->unmanaged_use.text) {
                     locate(structure->unmanaged_use);
                     fail("generic type argument '%s' must be an unmanaged value", structure->name.text);
@@ -946,11 +1054,45 @@ static void validate_class_members(Class *class_type) {
         if (field_type && field_type->exception_type)
             fail("exception values cannot be stored in fields");
         field->declaring_class = class_type;
-        if ((field->type == WEAK || field->type == EMBEDDED) && !field->class_type)
+        if ((field->type == WEAK || field->type == EMBEDDED) &&
+            !field->class_type && !field->callable_signature)
             field->class_type = reference_class(field->class_name, field->list_type);
         if (field->class_type && field->class_type->interface_type &&
             field->type == EMBEDDED && !field->list_type)
             fail("interface references must be weak");
+    }
+    for (Binding *field = class_type->static_fields; field; field = field->next) {
+        StructType *field_type = struct_for_type(field->type);
+        if (field_type && field_type->exception_type)
+            fail("exception values cannot be stored in static properties");
+        field->declaring_class = class_type;
+        if ((field->type == WEAK || field->type == OBJECT) && !field->class_type)
+            field->class_type = reference_class(field->class_name, field->list_type);
+        if (field->type == OBJECT) {
+            Expression *initial = field->initializer;
+            Class *initial_class;
+            if (!initial || initial->kind != NEW_OBJECT)
+                fail("static strong property '%s' requires a constructor", field->name);
+            initial_class = reference_class(initial->token, initial->list_type);
+            if (initial->list_type != field->list_type ||
+                (field->list_type ? initial_class != field->class_type :
+                 !is_subclass(initial_class, field->class_type)))
+                fail("static strong property '%s' requires a matching constructor", field->name);
+            if (!field->list_type)
+                require_concrete(initial_class);
+        }
+        if (field->type == WEAK && field->initializer &&
+            !(field->initializer->kind == LITERAL &&
+              equal(field->initializer->token.text, "null"))) {
+            Binding *source = object_binding(field->initializer);
+            if (source->list_type != field->list_type ||
+                (field->list_type ? source->class_type != field->class_type :
+                 !source->class_type || !field->class_type ||
+                 (!is_subclass(source->class_type, field->class_type) &&
+                  !(field->class_type->interface_type &&
+                    implements_interface(source->class_type, field->class_type)))))
+                fail("static weak property '%s' requires a compatible object reference", field->name);
+        }
     }
     for (Function *method = class_type->methods; method; method = method->next) {
         locate(method->name);
@@ -959,6 +1101,9 @@ static void validate_class_members(Class *class_type) {
         for (Binding *field = class_type->fields; field; field = field->next)
             if (equal(field->name, method->name.text))
                 fail("method '%s' conflicts with a field", method->name.text);
+        for (Binding *field = class_type->static_fields; field; field = field->next)
+            if (equal(field->name, method->name.text))
+                fail("method '%s' conflicts with a property", method->name.text);
         validate_parameters(method);
     }
     if (class_type->constructor) {

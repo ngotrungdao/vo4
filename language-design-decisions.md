@@ -375,6 +375,8 @@ The compiler represents `Set<T>` as a key-only table on the map runtime. It uses
 
 * Directory modules, explicit declarations, multiple files, package manifests TOML, qualified/alias/selective imports, no wildcard injection or circular module imports, mutual classes within module allowed, no transitive expose, explicit dependencies, incremental build. Imports do not initialize statics. File extension/resolution details pending.
 
+* **Next package/build milestone:** begin with local-only packages described by TOML manifests and explicitly declared local dependencies. Build a deterministic dependency graph and source/module resolution on top of the existing directory-module rules; incremental compilation remains a goal. The manifest schema, CLI contract, and version-range semantics are not yet specified. Remote registries, dependency solving, and package publishing are deferred from this first milestone.
+
 * Generic class/struct/function/interface/method, multiple parameters, monomorphization, no mandatory boxing/runtime specialization. Specialized ownership validation/cleanup, equivalent code sharing, reject unbounded specialization recursion.
 
 * The current compiler supports top-level generic value functions such as `T identity<T : value>(T v_input)`. Calls can supply a full type tuple explicitly with `identity<string>("Bình")` or infer it with `identity("Bình")`. Inference uses argument types and expected result types under the current overload rules and rejects missing or conflicting type information. Both forms use the same concrete specialization and cleanup rules, including allocation-failure unwinding for strings. See the generic-functions section of [syntax_design_decision.md](syntax_design_decision.md) for the implemented syntax and scope.
@@ -527,7 +529,7 @@ Language source files
 
 * Compiler-generated deterministic cleanup, stackful coroutines, isolates, C ABI, automatic scope unwinding and built-in memory verification.
 
-* Incremental compilation/dependency tracking, TOML package manifests/versioned dependencies, Linux/Windows/macOS intended initially (subject to TCC/runtime feasibility); reduced embedded runtime profile later.
+* Incremental compilation/dependency tracking and TOML package manifests/versioned dependencies, Linux/Windows/macOS intended initially (subject to TCC/runtime feasibility); reduced embedded runtime profile later. The first package/build milestone is local-only; registry access and remote dependency solving are deferred.
 
 * All engineering defaults are subordinate to the original design. They do not authorize new syntax or a new ownership/concurrency mechanism.
 
@@ -542,9 +544,9 @@ Language source files
 7. Stackful coroutines and atomic blocks.
 8. Isolates and channels.
 9. Async I/O and C interoperability; validate native library linking and shared-library/DLL support on intended targets.
-10. Standard library, build system and developer tooling.
+10. **Next:** local-only package/build support using TOML manifests and explicit local dependencies, followed by the standard library and broader developer tooling. Define deterministic dependency/source resolution and incremental builds; settle the manifest schema and CLI before implementation. Remote registries, version solving and package publishing are later decisions.
 
-Each phase must pass relevant tests before advancing. No implementation has started in this design conversation.
+Each phase must pass relevant tests before advancing. This list is the intended feature order, not a status report; see the [corrected V1 design](language-design-v1-corrected.md) for current implementation status.
 
 ## 17. Open issues and approval gates
 
@@ -552,7 +554,7 @@ Each phase must pass relevant tests before advancing. No implementation has star
 
 * Allocation-free iterative destruction metadata/layout; compact header feasibility.
 
-* Exact grammar, module resolution, file extension, generic ABI and ownership-qualified syntax, overload ranking, protected receiver/override visibility, compound computed properties and readonly embedding.
+* Exact grammar, module resolution, file extension, package manifest schema and CLI, dependency version semantics, generic ABI and ownership-qualified syntax, overload ranking, protected receiver/override visibility, compound computed properties and readonly embedding.
 
 * Exact finally ordering, cancellation checkpoints/budgets, bare async behavior, task/isolate result API spelling, stack overflow recovery and platform ABI/TLS migration.
 

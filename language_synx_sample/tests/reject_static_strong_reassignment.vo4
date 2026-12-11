@@ -1,0 +1,9 @@
+class Registry {
+    static Node s_root = new Node();
+}
+
+class Node {}
+
+void main() {
+    Registry.s_root = new Node();
+}

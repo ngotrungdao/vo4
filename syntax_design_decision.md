@@ -668,6 +668,12 @@ A file can combine qualified and selective imports of the same module. Each impo
 
 Top-level functions, classes, structs, and interfaces are module-internal unless declared `public`. A top-level name beginning with `_` stays private to its module and cannot be declared public. An underscore-prefixed class member stays private to its declaring class.
 
+### Package/build milestone
+
+Packages are a layer over the directory-module and import rules above. The initial planned milestone is local-only: TOML manifests declare package metadata and explicit local dependencies, and the build tool resolves the dependency graph and source modules deterministically. Incremental compilation remains a goal.
+
+The TOML format is decided, but the manifest schema and CLI are not. Remote registries, remote dependency resolution/version solving, and package publishing are deferred; this milestone does not prescribe their formats or behavior. The compiler currently accepts source entry files directly, as shown below; this package/build workflow is not yet implemented.
+
 `app/main.vo4`
 
 ```vo4
@@ -760,7 +766,7 @@ Object pattern bindings use `w_` and remain weak; struct fields bind in declarat
 - Variable reassignment and compound assignment operators.
 - Default arguments, overloads distinguished by parameter type, and method or constructor overloading.
 - C-style `for`, `do`/`while`, and iteration over non-list collections.
-- Package manifests.
+- Package manifest schema and CLI; local dependency field syntax and version-range semantics. Remote registries, remote dependency solving, and publishing are deferred from the initial local-only milestone.
 - Exact comment nesting and documentation rules.
 - Explicit nullable struct types and layout queries.
 

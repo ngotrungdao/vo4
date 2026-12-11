@@ -1,0 +1,9 @@
+class Counter {
+    int64 value() {
+        return 1;
+    }
+}
+
+void main() {
+    print(Counter.value());
+}

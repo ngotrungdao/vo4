@@ -42,6 +42,7 @@ struct SourceUnit {
 };
 typedef struct TypeParameter TypeParameter;
 typedef struct TypeArgument TypeArgument;
+typedef struct StructType StructType;
 typedef struct {
     const char *rest;
     Token token;
@@ -72,6 +73,12 @@ typedef struct {
     Type result;
     Type parameters[3];
 } StringOperation;
+typedef struct CallableParameter {
+    Type type;
+    Token class_name;
+    struct Class *class_type;
+    struct CallableParameter *next;
+} CallableParameter;
 enum { LIST_NONE, LIST_EMBED, LIST_WEAK, LIST_VALUE_BASE };
 /* Managed type tags are zero for classes, positive for lists, and negative for maps. */
 typedef struct MapType {
@@ -88,7 +95,8 @@ int intern_map_type(Token declaration, Type key, Type value, Token referent);
 MapType *map_type(int id);
 int map_key_supported(Type type);
 typedef enum {
-    LITERAL, VARIABLE, CALL, NEGATE, BINARY, FIELD, NEW_OBJECT, INDEX, METHOD, SWITCH_EXPRESSION
+    LITERAL, VARIABLE, CALL, NEGATE, BINARY, FIELD, NEW_OBJECT, INDEX, METHOD, SWITCH_EXPRESSION,
+    LAMBDA
 } ExpressionKind;
 typedef enum { SWITCH_CONSTANT, SWITCH_NULL, SWITCH_TYPE, SWITCH_STRUCT, SWITCH_DEFAULT } SwitchPatternKind;
 typedef struct SwitchBinding {
@@ -118,6 +126,7 @@ typedef struct Expression {
     TypeArgument *type_arguments;
     struct Function *specialization;
     struct Expression *next_generic_call;
+    struct Function *lambda;
     int weak_access;
     int list_type;
 } Expression;
@@ -128,13 +137,17 @@ typedef struct Binding {
     struct Class *class_type;
     struct Class *declaring_class;
     Token class_name;
+    StructType *callable_signature;
+    struct Expression *initializer;
     int list_type;
     int protected_member;
     int named_parameter;
     int exception_value;
+    int static_member;
+    int closure_owner;
     unsigned type_parameter;
 } Binding;
-typedef struct StructType {
+struct StructType {
     Token name;
     Token external_use;
     Type type;
@@ -143,6 +156,9 @@ typedef struct StructType {
     int exception_type;
     int enum_type;
     int enum_backing;
+    int callable_type;
+    Type callable_result;
+    CallableParameter *callable_parameters;
     Token unmanaged_use;
     int exported;
     Module *module;
@@ -151,7 +167,7 @@ typedef struct StructType {
     struct Function *methods, *constructor;
     struct StructType *next;
     struct StructType *layout_next;
-} StructType;
+};
 typedef enum {
     ENUM_I8, ENUM_I16, ENUM_I32, ENUM_I64,
     ENUM_U8, ENUM_U16, ENUM_U32, ENUM_U64
@@ -172,10 +188,12 @@ typedef struct Class {
     struct Class *base;
     int ordered;
     int abstract_class, interface_type;
+    int generated_closure;
     int generic_instance;
     int exported;
     InterfaceLink *interfaces;
     Binding *fields;
+    Binding *static_fields;
     struct Function *methods;
     struct Function *constructor;
     struct Class *next;
@@ -218,6 +236,10 @@ typedef struct Function {
     int declares_override;
     int abstract_method;
     int static_method;
+    int closure_invoke;
+    Class *closure_type;
+    StructType *closure_signature;
+    Binding *captures;
     int exported;
     unsigned specialization_id;
     struct Function *virtual_root;
@@ -278,6 +300,7 @@ Function *find_function_call(Expression *call);
 unsigned parameter_count(Function *function);
 Function *find_method(Class *owner, const char *name);
 Function *resolve_method(Expression *e, Binding *receiver);
+Function *resolve_static_method(Expression *e, Class *owner);
 Function *resolve_struct_method(Expression *e, StructType *structure);
 Function *resolve_enum_static_method(Expression *e, StructType *enumeration);
 Class *find_class(Token name);

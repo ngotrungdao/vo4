@@ -1,0 +1,8 @@
+alias Check = bool Function();
+
+class Node {}
+
+void main() {
+    Node s_node = new Node();
+    Check s_check = () { return s_node == null; };
+}

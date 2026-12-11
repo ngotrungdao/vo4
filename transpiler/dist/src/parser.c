@@ -77,6 +77,7 @@ static Token parse_generic_suffix(Parser *p, Token name);
 static Expression *generic_calls;
 static Expression **generic_call_tail, **next_generic_call;
 static unsigned specialization_count;
+static unsigned lambda_count;
 
 void reset_generics(void) {
     generics = NULL;
@@ -93,7 +94,9 @@ void reset_generics(void) {
 }
 
 static GenericStruct *find_generic_struct(Token name);
+static GenericClass *find_generic_class(Token name);
 static void parse_try(Parser *p, Statement *node, int depth);
+static void parse_function_body(Parser *p, Function *function, int abstract_method);
 
 static unsigned type_parameter_index(Parser *p) {
     unsigned index = 1;
@@ -126,7 +129,7 @@ static Type current_type(Parser *p) {
     if (type)
         return type;
     StructType *structure = p->token.kind == NAME ? find_struct(p->token) : NULL;
-    return structure && structure->enum_type ? structure->type : 0;
+    return structure && (structure->enum_type || structure->callable_type) ? structure->type : 0;
 }
 
 static int take(Parser *p, const char *text) {
@@ -547,6 +550,38 @@ static int precedence(const char *operator) {
     return 0;
 }
 
+static int starts_lambda(Parser *p) {
+    Parser probe = *p;
+    if (!take(&probe, "("))
+        return 0;
+    if (!take(&probe, ")")) {
+        for (;;) {
+            if (!skip_type(&probe) || probe.token.kind != NAME)
+                return 0;
+            advance(&probe);
+            if (take(&probe, ")"))
+                break;
+            if (!take(&probe, ","))
+                return 0;
+        }
+    }
+    locate(p->token);
+    return equal(probe.token.text, "{");
+}
+
+static Function *parse_lambda(Parser *p) {
+    Function *function = allocate(sizeof(*function));
+    Token name = p->token;
+    char *symbol = allocate(32);
+    snprintf(symbol, 32, "__vo_lambda_%u", ++lambda_count);
+    name.kind = NAME;
+    name.text = symbol;
+    function->name = name;
+    function->type = INVALID;
+    parse_function_body(p, function, 0);
+    return function;
+}
+
 Expression *parse_expression(Parser *p, int minimum, int depth) {
     Expression *expression = allocate(sizeof(*expression));
     if (depth > 256)
@@ -566,6 +601,9 @@ Expression *parse_expression(Parser *p, int minimum, int depth) {
         expression->token = parse_object_type(p, &expression->list_type);
         require(p, "(");
         parse_arguments(p, expression, depth);
+    } else if (starts_lambda(p)) {
+        expression->kind = LAMBDA;
+        expression->lambda = parse_lambda(p);
     } else if (take(p, "(")) {
         expression = parse_expression(p, 1, depth + 1);
         require(p, ")");
@@ -578,14 +616,20 @@ Expression *parse_expression(Parser *p, int minimum, int depth) {
         advance(p);
     } else {
         int adjacent_type_arguments = p->rest[0] == '<';
-        if (!take(p, "this"))
+        if (!take(p, "this")) {
             expression->token = parse_name(p, 0);
+            expression->token.qualified = selective_module(p->unit, expression->token.text);
+        }
         expression->kind = VARIABLE;
         if (adjacent_type_arguments && starts_type_arguments(p))
             parse_type_arguments(p, expression);
         if (take(p, "(")) {
+            Expression *callee = expression;
+            expression = allocate(sizeof(*expression));
             expression->kind = CALL;
+            expression->token = callee->token;
             expression->token.qualified = selective_module(p->unit, expression->token.text);
+            expression->left = callee;
             parse_arguments(p, expression, depth);
         }
     }
@@ -594,6 +638,22 @@ Expression *parse_expression(Parser *p, int minimum, int depth) {
         Expression *field = allocate(sizeof(*field));
         if (count == 256)
             fail("field access nesting limit exceeded");
+        Parser optional_call = *p;
+        int is_optional_call = 0;
+        if (equal(p->token.text, "?."))
+            advance(&optional_call);
+        is_optional_call = equal(optional_call.token.text, "(");
+        if (is_optional_call && equal(p->token.text, "?.")) {
+            advance(p);
+            require(p, "(");
+            field->kind = CALL;
+            field->token = expression->token;
+            field->left = expression;
+            field->weak_access = 1;
+            parse_arguments(p, field, depth);
+            expression = field;
+            continue;
+        }
         field->kind = FIELD;
         field->left = expression;
         field->token = p->token;
@@ -685,7 +745,19 @@ static void parse_binding(Parser *p, Binding *binding, int allow_embedded) {
         binding->class_type = argument->class_type;
     } else if (current_type(p)) {
         binding->type = parse_type(p);
-        binding->name = parse_name(p, 1).text;
+        StructType *structure = struct_for_type(binding->type);
+        if (structure && structure->callable_type) {
+            binding->name = parse_name(p, 0).text;
+            if (allow_embedded && has_prefix(binding->name, 'e')) {
+                binding->type = EMBEDDED;
+                binding->callable_signature = structure;
+            } else if (!has_prefix(binding->name, 'v')) {
+                fail("callable binding '%s' requires a v_ parameter/value or e_ embedded field",
+                     binding->name);
+            }
+        } else {
+            binding->name = parse_name(p, 1).text;
+        }
     } else {
         binding->type = WEAK;
         binding->class_name = parse_object_type(p, &binding->list_type);
@@ -830,14 +902,31 @@ static Statement *parse_statement(Parser *p, int depth) {
             node->kind = INVOKE;
             node->value = parse_expression(p, 1, 0);
         } else {
-            node->kind = DECLARE;
             node->type = parse_type(p);
             StructType *declared = struct_for_type(node->type);
-            if (declared && declared->exception_type)
-                fail("exception values can only be bound in a catch clause");
-            node->token = parse_name(p, 1);
-            if (take(p, "="))
-                node->value = parse_expression(p, 1, 0);
+            if (declared && declared->callable_type) {
+                node->token = parse_name(p, 0);
+                if (has_prefix(node->token.text, 's'))
+                    node->kind = OWN;
+                else if (has_prefix(node->token.text, 'v') ||
+                         has_prefix(node->token.text, 'w'))
+                    node->kind = DECLARE;
+                else
+                    fail("callable local '%s' requires s_, v_, or w_ ownership",
+                         node->token.text);
+                if (take(p, "="))
+                    node->value = parse_expression(p, 1, 0);
+                if (node->kind == OWN && !node->value)
+                    fail("strong callable local '%s' requires a closure initializer",
+                         node->token.text);
+            } else {
+                node->kind = DECLARE;
+                node->token = parse_name(p, 1);
+                if (declared && declared->exception_type)
+                    fail("exception values can only be bound in a catch clause");
+                if (take(p, "="))
+                    node->value = parse_expression(p, 1, 0);
+            }
         }
     } else if (take(p, "return")) {
         node->kind = RETURN;
@@ -956,6 +1045,7 @@ static int starts_enum_method(Parser *p) {
 
 static void parse_class_body(Parser *p, Class *class_type) {
     Binding **tail = &class_type->fields;
+    Binding **static_tail = &class_type->static_fields;
     Function **method = &class_type->methods;
     if (take(p, "extends"))
         class_type->base_name = parse_named_type(p);
@@ -973,8 +1063,9 @@ static void parse_class_body(Parser *p, Class *class_type) {
         int abstract_method = take(p, "abstract");
         int virtual_method = !abstract_method && take(p, "virtual");
         int override_method = !virtual_method && take(p, "override");
+        int static_member = take(p, "static");
         if (equal(p->token.text, "constructor")) {
-            if (protected_member || virtual_method || override_method || abstract_method)
+            if (protected_member || virtual_method || override_method || abstract_method || static_member)
                 fail("these modifiers apply to fields or ordinary methods");
             if (class_type->constructor)
                 fail("duplicate constructor");
@@ -982,26 +1073,71 @@ static void parse_class_body(Parser *p, Class *class_type) {
             continue;
         }
         if (starts_method(p)) {
+            if (static_member && (abstract_method || virtual_method || override_method))
+                fail("static methods cannot be abstract, virtual, or overrides");
             *method = parse_function(p, class_type, 0, abstract_method);
             (*method)->protected_member = protected_member;
             (*method)->declares_virtual = virtual_method;
             (*method)->declares_override = override_method;
+            (*method)->static_method = static_member;
             method = &(*method)->next;
             continue;
         }
         if (virtual_method || override_method || abstract_method)
             fail("virtual, override and abstract require a method");
         Binding *field = allocate(sizeof(*field));
-        parse_binding(p, field, 1);
+        if (static_member) {
+            field->static_member = 1;
+            field->protected_member = protected_member;
+            if (current_type(p)) {
+                field->type = parse_type(p);
+                field->name = parse_name(p, 1).text;
+                if (field->type == VOID)
+                    fail("field cannot have type void");
+                if (take(p, "="))
+                    field->initializer = parse_expression(p, 1, 0);
+            } else {
+                field->class_name = parse_object_type(p, &field->list_type);
+                field->name = parse_name(p, 0).text;
+                if (has_prefix(field->name, 's')) {
+                    field->type = OBJECT;
+                    if (!take(p, "="))
+                        fail("static strong property '%s' requires an initializer", field->name);
+                    field->initializer = parse_expression(p, 1, 0);
+                    if (field->initializer->kind != NEW_OBJECT)
+                        fail("static strong property '%s' requires a constructor", field->name);
+                } else if (has_prefix(field->name, 'w')) {
+                    field->type = WEAK;
+                    if (take(p, "="))
+                        field->initializer = parse_expression(p, 1, 0);
+                } else {
+                    fail("static object property '%s' requires an s_ or w_ name", field->name);
+                }
+            }
+        } else {
+            parse_binding(p, field, 1);
+        }
         field->protected_member = protected_member;
         if (field->type == VOID)
             fail("field cannot have type void");
         require(p, ";");
-        for (Binding *previous = class_type->fields; previous; previous = previous->next)
+        for (Binding *previous = field->static_member ? class_type->static_fields : class_type->fields;
+             previous; previous = previous->next)
             if (equal(previous->name, field->name))
                 fail("duplicate field '%s'", field->name);
-        *tail = field;
-        tail = &field->next;
+        if (field->static_member) {
+            for (Binding *previous = class_type->fields; previous; previous = previous->next)
+                if (equal(previous->name, field->name))
+                    fail("duplicate field '%s'", field->name);
+            *static_tail = field;
+            static_tail = &field->next;
+        } else {
+            for (Binding *previous = class_type->static_fields; previous; previous = previous->next)
+                if (equal(previous->name, field->name))
+                    fail("duplicate field '%s'", field->name);
+            *tail = field;
+            tail = &field->next;
+        }
     }
 }
 
@@ -1244,6 +1380,48 @@ static void parse_enum(Parser *p, int exported) {
     if (!enumeration->enum_members)
         fail("enum '%s' cannot be empty", name.text);
     enumeration->defined = 1;
+}
+
+static void parse_callable_alias(Parser *p, int exported) {
+    Token name = parse_name(p, 0);
+    require_visible(name, exported);
+    StructType *callable = find_struct(name);
+    if ((callable && callable->defined) || find_class(name) || find_function(name) ||
+        find_generic_class(name) || find_generic_struct(name) ||
+        generic_function_export(name) >= 0)
+        fail("duplicate type or function '%s'", name.text);
+    callable = intern_struct(name);
+    callable->name = name;
+    callable->defined = 1;
+    callable->exported = exported;
+    callable->callable_type = 1;
+    callable->managed = 1;
+    require(p, "=");
+    callable->callable_result = parse_type(p);
+    require(p, "Function");
+    require(p, "(");
+    CallableParameter **tail = &callable->callable_parameters;
+    if (!take(p, ")")) {
+        do {
+            CallableParameter *parameter = allocate(sizeof(*parameter));
+            if (take(p, "weak")) {
+                parameter->class_name = parse_named_type(p);
+                parameter->type = WEAK;
+            } else {
+                parameter->type = parse_type(p);
+                if (parameter->type == VOID || parameter->type == OBJECT ||
+                    parameter->type == WEAK || parameter->type == EMBEDDED)
+                    fail("callable parameters must be value types or weak object references");
+            }
+            *tail = parameter;
+            tail = &parameter->next;
+        } while (take(p, ","));
+        require(p, ")");
+    }
+    if (callable->callable_result == OBJECT || callable->callable_result == WEAK ||
+        callable->callable_result == EMBEDDED)
+        fail("callables cannot return object references");
+    require(p, ";");
 }
 
 static void ensure_enum_conversion_exception(void) {
@@ -1821,6 +1999,10 @@ void parse_program(Parser *p) {
         }
         if (take(p, "struct")) {
             parse_struct(p, exported);
+            continue;
+        }
+        if (take(p, "alias")) {
+            parse_callable_alias(p, exported);
             continue;
         }
         int abstract_class = take(p, "abstract");

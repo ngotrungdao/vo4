@@ -1,0 +1,51 @@
+class Registry {
+    static int64 v_reads = 0;
+    static int64 v_created = 0;
+    static string v_label = "root";
+    static Node s_root = new Node();
+    static Node w_observed;
+
+    static int64 read_root() {
+        Registry.v_reads = Registry.v_reads + 1;
+        return Registry.s_root.v_value;
+    }
+
+    static int64 read_count() {
+        return Registry.v_reads;
+    }
+
+    static int64 created_count() {
+        return Registry.v_created;
+    }
+
+    static string label() {
+        return Registry.v_label;
+    }
+}
+
+class Node {
+    int64 v_value;
+
+    constructor() {
+        Registry.v_created = Registry.v_created + 1;
+        this.v_value = 41;
+    }
+}
+
+void set_temporary_watch() {
+    Node s_temporary = new Node();
+    Registry.w_observed = s_temporary;
+    print(Registry.w_observed != null);
+}
+
+void main() {
+    print(Registry.label());
+    Registry.v_label = Registry.label() + "!";
+    print(Registry.label());
+    print(Registry.read_root());
+    print(Registry.read_root());
+    print(Registry.read_count());
+    print(Registry.created_count());
+    set_temporary_watch();
+    print(Registry.w_observed == null);
+}

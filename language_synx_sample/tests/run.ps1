@@ -56,6 +56,10 @@ try {
             @{ Name = 'exception_finally_throw'; Status = 0; Output = "VO4 secondary exception in finally: Failure`n1"; Unordered = $true },
             @{ Name = 'exception_nested_finally'; Status = 0; Output = "inner finally`n15`nouter finally" },
             @{ Name = 'exception_rethrow'; Status = 0; Output = '12' },
+            @{ Name = 'callable_values'; Status = 0; Output = "42`n42`n30`n30`n-1`n11`n-1`n12"; RuntimeValidation = $true },
+            @{ Name = 'static_members'; Status = 0; Output = "root`nroot!`n41`n41`n2`n1`ntrue`ntrue"; RuntimeValidation = $true },
+            @{ Name = 'static_initializer_cycle'; Status = 1; Output = 'VO4 static property initialization cycle: Registry.s_root' },
+            @{ Name = 'static_initializer_failure'; Status = 1; Output = "13`nVO4 static property initialization previously failed: Registry.s_root"; Unordered = $true },
             @{ Name = 'weak_lifetime'; Status = 0; Output = "10`n10`nnull`ntrue`n99`n10" },
             @{ Name = 'weak_reference_accounting'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'weak_scope_release'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 2 },
@@ -215,6 +219,9 @@ try {
                 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'collection_replacement_probe.h') -Destination 'collection_replacement_probe.h'
                 $defines += '-DCOLLECTION_REPLACEMENT_PROBE'
             }
+            if ($case.RuntimeValidation) {
+                $defines += '-DVO4_RUNTIME_VALIDATE'
+            }
             if ($case.EmptyBeforeCallocAfter) {
                 $defines += "-DEXPECT_EMPTY_BEFORE_CALLOC_AFTER=$($case.EmptyBeforeCallocAfter)"
             }
@@ -326,7 +333,16 @@ try {
             reject_strong_field = "object field 's_child' requires w_ or e_"
             reject_strong_parameter = "object parameter 's_node' requires w_"
             reject_weak_method_dot = "use '?.' for this method call"
+            reject_owner_return_value = "strong owner 's_node' can only be used for field access"
+            reject_generic_owner_argument = "strong owner 's_node' can only be used for field access"
+            reject_exception_object_field = "exception field 'w_node' must be a primitive, string, or enum value"
+            reject_instance_static_method = "static method 'value' must be called on its class"
+            reject_class_instance_method = "instance method 'value' requires an object receiver"
+            reject_static_strong_reassignment = "cannot reassign static strong property 's_root'"
+            reject_static_virtual_method = 'static methods cannot be abstract, virtual, or overrides'
             reject_set_element_type = "type 'float64' is not a supported set element"
+            reject_strong_closure_capture = "closure cannot capture strong owner 's_node'; capture a weak reference"
+            reject_return_closure_owner = "capturing closure owner 's_callback' cannot be returned"
             reject_set_index = 'set elements are accessed with contains() or for-in'
             reject_list_pair_iteration = 'key/value for-in requires a map'
             reject_map_pair_type = 'for-in value binding must match the map value type'

@@ -1,0 +1,90 @@
+alias Unary = int64 Function(int64);
+alias Reader = int64 Function();
+
+int64 increment(int64 v_value) {
+    return v_value + 1;
+}
+
+Unary getIncrement() {
+    return increment;
+}
+
+int64 apply(Unary v_callback, int64 v_value) {
+    return v_callback(v_value) ?? -1;
+}
+
+int64 readExpiredWeakCapture() {
+    Cell w_cell = null;
+    {
+        Cell s_cell = new Cell(9);
+        w_cell = s_cell;
+    }
+    Reader s_read = () {
+        return w_cell?.read() ?? -1;
+    };
+    return s_read();
+}
+
+int64 readLiveWeakCapture() {
+    Cell s_cell = new Cell(11);
+    Cell w_cell = s_cell;
+    Reader s_read = () {
+        return w_cell?.read() ?? -1;
+    };
+    return s_read();
+}
+
+Unary makeExpired() {
+    int64 v_factor = 99;
+    Unary s_local = (int64 v_value) {
+        return v_factor + v_value;
+    };
+    Unary v_handle = s_local;
+    return v_handle;
+}
+
+class Cell {
+    int64 v_value;
+
+    constructor(int64 v_value) {
+        this.v_value = v_value;
+    }
+
+    int64 read() {
+        return this?.v_value;
+    }
+}
+
+class Button {
+    Unary e_action;
+
+    void install(int64 v_delta) {
+        this?.e_action.create((int64 v_value) {
+            return v_value + v_delta;
+        });
+    }
+
+    int64 invoke(int64 v_value) {
+        return this?.e_action?.(v_value) ?? -1;
+    }
+}
+
+void main() {
+    int64 v_factor = 3;
+    Unary s_times = (int64 v_value) {
+        return v_value x v_factor;
+    };
+    Unary v_increment = getIncrement();
+    print(apply(increment, 41));
+    print(s_times(14));
+    v_factor = 100;
+    print(s_times(10));
+    print(apply(s_times, 10));
+    print(readExpiredWeakCapture());
+    print(readLiveWeakCapture());
+    Unary v_expired = makeExpired();
+    print(v_expired?.(1) ?? -1);
+    Button s_button = new Button();
+    s_button.install(5);
+    print(s_button.invoke(7));
+}
