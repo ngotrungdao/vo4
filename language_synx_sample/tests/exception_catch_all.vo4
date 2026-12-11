@@ -1,0 +1,17 @@
+exception Failure {
+    int64 v_code;
+}
+
+exception Other {
+    int64 v_code;
+}
+
+void main() {
+    try {
+        throw Failure(2);
+    } catch (Other v_error) {
+        print("wrong typed catch");
+    } catch {
+        print("universal catch");
+    }
+}

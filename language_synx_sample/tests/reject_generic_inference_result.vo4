@@ -1,0 +1,2 @@
+T default_value<T : value>() { T v_value; return v_value; }
+void main() { default_value(); }

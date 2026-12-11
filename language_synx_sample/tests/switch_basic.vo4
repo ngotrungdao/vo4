@@ -1,0 +1,103 @@
+enum Color : uint8 {
+    Red = 1,
+    Green = 3,
+    Blue
+}
+
+Color selected_color() {
+    print("subject evaluated once");
+    return Color.Green;
+}
+
+struct Pair {
+    string v_label;
+    int64 v_number;
+}
+
+class Animal {}
+
+class Dog extends Animal {
+    int64 v_value;
+}
+
+void main() {
+    Color v_color = Color.Green;
+    int64 v_choice = switch (v_color) {
+        case Color.Red => 1,
+        case Color.Green => 2,
+        case Color.Blue => 3
+    };
+    print(v_choice == 2);
+
+    int64 v_once = switch (selected_color()) {
+        case Color.Red => 1,
+        case Color.Green => 2,
+        case Color.Blue => 3
+    };
+    print(v_once == 2);
+
+    switch (v_color) {
+        case Color.Red: print("red");
+        case Color.Green: print("green");
+        case Color.Blue: print("blue");
+    }
+
+    bool v_flag = true;
+    int64 v_boolean = switch (v_flag) {
+        case true => 1,
+        case false => 0
+    };
+    print(v_boolean == 1);
+
+    string? v_optional = null;
+    int64 v_null = switch (v_optional) {
+        case null => 0,
+        default => 1
+    };
+    print(v_null == 0);
+
+    Color? v_optional_color = null;
+    int64 v_optional_result = switch (v_optional_color) {
+        case null => 0,
+        case Color.Red => 1,
+        case Color.Green => 2,
+        case Color.Blue => 3
+    };
+    print(v_optional_result == 0);
+
+    Pair v_pair = Pair("old", 7);
+    string v_copy = switch (v_pair) {
+        case Pair(v_label, v_number) => v_label,
+        default => "missing"
+    };
+    v_pair.v_label = "new";
+    print(v_copy == "old");
+
+    Dog s_dog = new Dog();
+    Animal w_animal = s_dog;
+    switch (w_animal) {
+        case is Dog w_dog: print(w_dog?.v_value == 0);
+        default: print(false);
+    }
+
+    Animal w_expired;
+    {
+        Dog s_temporary = new Dog();
+        w_expired = s_temporary;
+    }
+    int64 v_expired = switch (w_expired) {
+        case null => 1,
+        default => 0
+    };
+    print(v_expired == 1);
+
+    int64 v_index = 0;
+    while (v_index < 3) {
+        switch (v_index) {
+            case 0: v_index = v_index + 1; continue;
+            default: break;
+        }
+        v_index = v_index + 2;
+    }
+    print(v_index == 3);
+}

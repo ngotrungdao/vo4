@@ -1,0 +1,15 @@
+class Note {}
+
+bool expired<T : object>(T w_item) { return w_item == null; }
+
+void main() {
+    {
+        Note w_note;
+        {
+            Note s_note = new Note();
+            w_note = s_note;
+        }
+        print(expired(w_note));
+    }
+    Note s_next = new Note();
+}

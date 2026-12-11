@@ -1,0 +1,50 @@
+struct Point {
+    int64 v_x;
+    constructor(int64 v_x) { this.v_x = v_x; }
+}
+
+T identity<T : value>(T v_input) {
+    T v_copy = v_input;
+    return v_copy;
+}
+
+T first<T : value, U : value>(T v_input, {U v_unused}) {
+    return identity<T>(v_input);
+}
+
+T recurse<T : value>(T v_input, int64 v_depth) {
+    T v_copy = v_input;
+    if (v_depth == 0) { return v_copy; }
+    return recurse<T>(v_copy, v_depth - 1);
+}
+
+string render<T : value>(T v_input) {
+    return `copied:${identity<T>(v_input)}`;
+}
+
+string create_text(int64 v_number) {
+    return `managed text:${v_number}`;
+}
+
+void main() {
+    print(identity<int64>(9) == 9);
+    print(identity<bool>(true));
+    print(identity<float32>(1.5) == 1.5);
+    print(identity<float64>(2.5) == 2.5);
+    print((identity<int64?>(null) ?? 7) == 7);
+    print((1 < 2) && (3 > (2)));
+    Point v_source = Point(3);
+    Point v_copy = identity<Point>(v_source);
+    v_copy.v_x = 10;
+    print(v_source.v_x == 3 && v_copy.v_x == 10);
+
+    string v_text = create_text(123);
+    string v_result = first<string, string>(recurse<string>(v_text, 3),
+                                            v_unused: create_text(456));
+    print(v_result == "managed text:123");
+    print(first<string, int64>(v_result, v_unused: identity<int64>(12) : 3 + 2) == v_text);
+    print(render<string>(v_result) == "copied:managed text:123");
+    print(identity<string?>(v_text) == "managed text:123");
+    print(identity<string?>(null) == null);
+    identity<string>(create_text(789));
+}

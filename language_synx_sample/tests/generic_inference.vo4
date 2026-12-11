@@ -1,0 +1,71 @@
+struct Counter {
+    int64 v_count;
+    int64 next() {
+        this.v_count = this.v_count + 1;
+        return this.v_count;
+    }
+}
+
+T identity<T : value>(T v_input) {
+    T v_copy = v_input;
+    return v_copy;
+}
+
+T default_value<T : value>() { T v_value; return v_value; }
+
+T first<T : value, U : value>(T v_input, {U v_other}) {
+    return identity(v_input);
+}
+
+T recurse<T : value>(T v_input, int64 v_depth) {
+    if (v_depth == 0) { return identity(v_input); }
+    return recurse(v_input, v_depth - 1);
+}
+
+T same<T : value>(T v_first, T v_second) { return v_first; }
+
+T? optional<T : value>(T? v_input) { return v_input; }
+
+string render<T : value>(T v_input) { return `value:${identity(v_input)}`; }
+
+int64 count_one<T : value>(T v_item) {
+    List<T> s_values = new List<T>();
+    s_values.add(v_item);
+    return s_values.count();
+}
+
+void main() {
+    print(identity("Bình") == "Bình");
+    print(identity(9) == 9);
+    print(identity(true));
+    print(identity(2.5) == 2.5);
+    float32 v_single = identity(1.5);
+    print(v_single == 1.5);
+
+    Counter v_counter;
+    print(identity(v_counter.next()) == 1);
+    print(v_counter.v_count == 1);
+    Counter v_copy = identity(v_counter);
+    print(v_copy.next() == 2 && v_counter.v_count == 1);
+
+    string v_text = `dynamic:${17}`;
+    string v_copy_text = recurse(v_text, 3);
+    print(v_copy_text == identity<string>(v_text));
+    print(first(v_copy_text, v_other: identity(true)) == v_text);
+    print(render(first(v_copy_text, v_other: 3)) == "value:dynamic:17");
+    print(count_one(v_text) == 1);
+    print(identity(v_text).contains("dynamic"));
+
+    string v_empty = identity(default_value());
+    print(v_empty == "");
+    print(same(default_value(), v_text) == "");
+    print(same(1, 2.5) == 1.0);
+    string? v_missing = identity(null);
+    print(v_missing == null);
+    print(identity(v_missing) == null);
+    string? v_optional = optional(v_text);
+    print((v_optional ?? "") == v_text);
+    string? v_optional_missing = optional(null);
+    print(v_optional_missing == null);
+    identity(`discard:${v_text}`);
+}

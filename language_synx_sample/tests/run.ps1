@@ -34,9 +34,20 @@ try {
     try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'allocation_probe.c') -Destination 'probe.c'
         $cases = @(
+            @{ Name = 'enums_basic'; Status = 0; Output = "true`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`n3`n3`ntrue`ntrue`nReady`n8`n42`ntrue`ntrue`ncaught conversion`ntrue" },
+            @{ Name = 'enums_exception'; Status = 0; Output = 'true' },
+            @{ Name = 'switch_basic'; Status = 0; Output = "true`nsubject evaluated once`ntrue`ngreen`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue" },
+            @{ Name = 'exception_basic'; Status = 0; Output = "7`nproblem`nfinally" },
+            @{ Name = 'exception_catch_all'; Status = 0; Output = 'universal catch' },
+            @{ Name = 'exception_cleanup'; Status = 0; Output = "9`ntrue" },
+            @{ Name = 'exception_finally'; Status = 0; Output = "normal body`nnormal finally`nreturn body`nreturn finally`n4`nexception finally" },
+            @{ Name = 'exception_finally_managed_return'; Status = 0; Output = "return finally`nreturned" },
+            @{ Name = 'exception_finally_throw'; Status = 0; Output = "VO4 secondary exception in finally: Failure`n1"; Unordered = $true },
+            @{ Name = 'exception_nested_finally'; Status = 0; Output = "inner finally`n15`nouter finally" },
+            @{ Name = 'exception_rethrow'; Status = 0; Output = '12' },
             @{ Name = 'weak_lifetime'; Status = 0; Output = "10`n10`nnull`ntrue`n99`n10" },
             @{ Name = 'weak_scope_release'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 2 },
-            @{ Name = 'weak_scope_live_owner'; Status = 0; Output = "42`n42`n42"; OnlyOwnerBeforeSecondWeak = $true },
+            @{ Name = 'weak_scope_live_owner'; Status = 0; Output = "42`n42`n42"; OnlyOwnerBeforeWeakAfter = 2 },
             @{ Name = 'weak_cleanup'; Status = 0; Output = "true`ntrue`n2`ntrue`n3`n0" },
             @{ Name = 'strong_scope_cleanup'; Status = 0; Output = ((@('true') * 17) -join "`n"); EmptyBeforeCallocAfter = 37 },
             @{ Name = 'embedded_lifetime'; Status = 0; Output = "true`n7`ntrue`n12`ntrue`ntrue`ntrue" },
@@ -102,6 +113,42 @@ try {
             @{ Name = 'map_pair_values_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'map_pair_weak_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'map_pair_embedded_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
+            @{ Name = 'map_stress_order_churn'; Status = 0; Output = ((@('true') * 18) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'map_stress_shared_collections'; Status = 0; Output = ((@('true') * 10) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'map_stress_shared_collections_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
+            @{ Name = 'generic_values'; Status = 0; Output = ((@('true') * 12) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'generic_inference'; Status = 0; Output = ((@('true') * 20) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'generic_inferred_string_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'generic_weak'; Status = 0; Output = ((@('true') * 12) -join "`n") },
+            @{ Name = 'generic_weak_scope'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 2 },
+            @{ Name = 'generic_weak_temporary'; Status = 0; Output = "true`ntrue"; OnlyOwnerBeforeWeakAfter = 2 },
+            @{ Name = 'generic_weak_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'generic_weak_fields'; Status = 0; Output = ((@('true') * 8) -join "`n") },
+            @{ Name = 'generic_weak_field_owner_first'; Status = 0; Output = "true`ntrue"; OnlyOwnerBeforeWeakAfter = 3 },
+            @{ Name = 'generic_weak_field_target_first'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 3 },
+            @{ Name = 'generic_weak_field_constructor_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'managed_structs'; Status = 0; Output = ((@('true') * 11) -join "`n"); AllocationLimit = 256 },
+            @{ Name = 'managed_struct_collections'; Status = 0; Output = ((@('true') * 6) -join "`n"); AllocationLimit = 256 },
+            @{ Name = 'managed_nested_collection_cleanup'; Status = 0; Output = ((@('true') * 6) -join "`n"); CollectionCleanupProbe = $true; AllocationLimit = 256 },
+            @{ Name = 'managed_nested_collection_replacement'; Status = 0; Output = ((@('true') * 4) -join "`n"); CollectionReplacementProbe = $true },
+            @{ Name = 'managed_struct_scope_fallthrough'; Sources = @('managed_struct_scope/fallthrough.vo4', 'managed_struct_scope/types.vo4'); Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 3 },
+            @{ Name = 'managed_struct_scope_break'; Sources = @('managed_struct_scope/break.vo4', 'managed_struct_scope/types.vo4'); Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 3 },
+            @{ Name = 'managed_struct_scope_continue'; Sources = @('managed_struct_scope/continue.vo4', 'managed_struct_scope/types.vo4'); Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 3 },
+            @{ Name = 'managed_struct_scope_early_return'; Sources = @('managed_struct_scope/early_return.vo4', 'managed_struct_scope/types.vo4'); Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 3 },
+            @{ Name = 'generic_structs'; Status = 0; Output = ((@('true') * 11) -join "`n") },
+            @{ Name = 'generic_struct_copy'; Sources = @('../47_generic_structs/main.vo4'); Status = 0; Output = "3`n42"; NoAllocations = $true },
+            @{ Name = 'generic_embedded_classes'; Status = 0; Output = ((@('true') * 5) -join "`n") },
+            @{ Name = 'generic_embedded_scope'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 3 },
+            @{ Name = 'generic_embedded_child_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'generic_embedded_owner_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'generic_string_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
+            @{ Name = 'generic_modules'; Sources = @('modules/generic_app/main.vo4'); Status = 0; Output = "true`ntrue`ntrue`ntrue`ntrue" },
+            @{ Name = 'sets'; Status = 0; Output = ((@('true') * 16) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'set_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a set during iteration'; SweepFaults = $true },
+            @{ Name = 'set_destination_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a set during iteration'; SweepFaults = $true },
+            @{ Name = 'set_stress_union_aliases'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'set_stress_intersection_aliases'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'set_stress_difference_aliases'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'weak_lists'; Status = 0; Output = "4`ntrue`n8`n8`n3`n8`n8`n1`n8" },
             @{ Name = 'weak_list_auto_cleanup'; Status = 0; Output = "true`n-1`n9`n3`n9`ntrue`n3`n9`n1" },
             @{ Name = 'string_values'; Status = 0; Output = "true`nold:5|new:7`nold:5`nnew:7`ngone`n1234567890123456789012345678901old:5true`nfalse" },
@@ -148,11 +195,18 @@ try {
             & $compiler --emit-c @sources program.c
             if ($LASTEXITCODE) { throw "VO4 compilation failed for $($case.Name)" }
             $defines = @()
+            if ($case.CollectionCleanupProbe) {
+                $defines += '-DCOLLECTION_CLEANUP_PROBE'
+            }
+            if ($case.CollectionReplacementProbe) {
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'collection_replacement_probe.h') -Destination 'collection_replacement_probe.h'
+                $defines += '-DCOLLECTION_REPLACEMENT_PROBE'
+            }
             if ($case.EmptyBeforeCallocAfter) {
                 $defines += "-DEXPECT_EMPTY_BEFORE_CALLOC_AFTER=$($case.EmptyBeforeCallocAfter)"
             }
-            if ($case.OnlyOwnerBeforeSecondWeak) {
-                $defines += '-DEXPECT_ONLY_OWNER_BEFORE_SECOND_WEAK'
+            if ($case.OnlyOwnerBeforeWeakAfter) {
+                $defines += "-DEXPECT_ONLY_OWNER_BEFORE_WEAK_AFTER=$($case.OnlyOwnerBeforeWeakAfter)"
             }
             $probeName = "probe-$($case.Name).exe"
             $probePath = Join-Path $scratchPath $probeName
@@ -167,7 +221,7 @@ try {
                     $result = Invoke-Captured $probePath @($failure)
                     if ($case.Status -eq 0 -and $result.Status -eq 0) { break }
                     if ($case.SweepFaults -and $result.Status -eq $case.Status -and $result.Text -ceq $case.Output) { break }
-                    if ($result.Status -ne 1 -or $result.Text -notmatch '(?m)^VO4 ((embedded )?object allocation|embedded list allocation|map allocation|weak handle acquisition|string allocation) failed$') {
+                    if ($result.Status -ne 1 -or $result.Text -notmatch '(?m)^VO4 ((embedded )?object allocation|embedded list allocation|map allocation|set allocation|weak handle acquisition|string allocation|exception storage) failed$') {
                         throw "Unexpected result injecting allocation failure $failure into $($case.Name): $($result.Text)"
                     }
                 }
@@ -193,8 +247,23 @@ try {
         $probeFiles += 'map-probe.exe'
         & $tcc '-Wl,--dynamicbase' -DMAP_PROBE -o map-probe.exe probe.c
         if ($LASTEXITCODE) { throw 'Map runtime probe build failed' }
-        Invoke-CheckedProgram '.\map-probe.exe' @() 0 ''
+        $mapProbe = Invoke-Captured '.\map-probe.exe' @()
+        if ($mapProbe.Status -ne 0 -or
+            $mapProbe.Text -notmatch '^PASS 768 forced-collision map operations, \d+ entry allocation failures, and \d+ growth failures\nPASS 1024 forced-collision set operations and \d+ aliased set-operation allocation failures$') {
+            throw "Map runtime probe failed ($($mapProbe.Status)): $($mapProbe.Text)"
+        }
+        Write-Output $mapProbe.Text
         Write-Output 'PASS map collisions, ordered rehash, allocation rollback, and cleanup'
+
+        $managedSource = Join-Path $PSScriptRoot 'managed_structs.vo4'
+        & $compiler --emit-c $managedSource program.c
+        if ($LASTEXITCODE) { throw 'VO4 compilation failed for the managed struct copy probe' }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'managed_struct_probe.h') -Destination 'managed_struct_probe.h'
+        $probeFiles += 'managed-struct-probe.exe'
+        & $tcc '-Wl,--dynamicbase' -DMANAGED_STRUCT_PROBE -o managed-struct-probe.exe probe.c
+        if ($LASTEXITCODE) { throw 'Managed struct copy probe build failed' }
+        Invoke-CheckedProgram '.\managed-struct-probe.exe' @() 0 ''
+        Write-Output 'PASS managed struct copy rollback preserves source and destination at both allocation failures'
 
         $compilerSource = Join-Path $root 'transpiler/dist/src'
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'compiler_cleanup_probe.h') -Destination 'compiler_cleanup_probe.h'
@@ -206,11 +275,43 @@ try {
             ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
         & .\compiler-probe.exe @inputs
         if ($LASTEXITCODE) { throw "Compiler cleanup probe failed ($LASTEXITCODE)" }
+        $genericInputs = 'generic_inferred_string_fault', 'reject_generic_inference', 'reject_generic_inference_conflict', 'reject_generic_value_argument', 'reject_generic_type_count' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @genericInputs
+        if ($LASTEXITCODE) { throw "Generic compiler cleanup probe failed ($LASTEXITCODE)" }
+        $weakGenericInputs = 'generic_weak_fault', 'reject_generic_object_value', 'reject_generic_object_conflict' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @weakGenericInputs
+        if ($LASTEXITCODE) { throw "Weak generic compiler cleanup probe failed ($LASTEXITCODE)" }
 
         $rejections = @{
+            reject_generic_inference = "cannot infer type arguments for 'identity'"
+            reject_generic_inference_conflict = "conflicting inferred types string and bool for 'first'"
+            reject_generic_inference_result = "cannot infer type arguments for 'default_value'"
+            reject_generic_type_count = "wrong number of type arguments to 'identity'"
+            reject_generic_value_argument = 'expected int64, got string'
+            reject_generic_class_type = "generic type argument 'Note' must be a defined value type"
+            reject_generic_weak_parameter = "generic function parameter 'w_note' must be a value"
+            reject_generic_struct_managed_type = "generic type argument 'Label' must be an unmanaged value"
+            reject_generic_struct_weak_field = "struct field 'w_note' requires a primitive, string, supported nullable, or struct value"
+            reject_generic_struct_string_type = "type argument for 'T' must be an unmanaged value"
+            reject_generic_struct_nullable_string_type = "type argument for 'T' must be an unmanaged value"
+            reject_generic_struct_recursive = 'recursive inline struct'
+            reject_generic_struct_mismatch = 'expected Pair'
+            reject_generic_class_prefix = "object type parameter 'T' requires a w_ or e_ field"
+            reject_generic_weak_field_type = "expected weak reference to 'Note', got 'Other'"
+            reject_generic_class_value = "type argument for 'T' must be a class"
+            reject_generic_class_constructor = 'constructor must match class'
+            reject_generic_object_prefix = "object type parameter 'T' requires a w_ or _w_ parameter"
+            reject_generic_object_value = "type argument for 'T' must be a class"
+            reject_generic_object_struct = "struct 'Point' is a value and cannot be used as an object reference"
+            reject_generic_object_null = "cannot infer type arguments for 'expired'"
+            reject_generic_object_conflict = "conflicting inferred class types Note and Other for 'absent'"
             reject_map_key = "type 'Point' is not a supported map key"
             reject_weak_map_value_type = "expected weak reference to 'Note', got 'Other'"
             reject_embedded_map_assignment = 'embedded map elements require insert or replace with a constructor'
+            reject_set_element_type = "type 'float64' is not a supported set element"
+            reject_set_index = 'set elements are accessed with contains() or for-in'
             reject_list_pair_iteration = 'key/value for-in requires a map'
             reject_map_pair_type = 'for-in value binding must match the map value type'
             reject_list_join_type = 'join requires List<string>'
@@ -263,19 +364,28 @@ try {
             reject_nullable_unwrap = 'expected non-null int64, got nullable int64'
             reject_nullable_prefix = "value name 'w_text' requires v_ or _v_"
             reject_struct_weak_reference = "struct 'Point' is a value and cannot be used as an object reference"
-            reject_struct_weak_field = "struct field 'w_node' requires a primitive, nullable primitive, or struct value"
-            reject_struct_string_field = "struct field 'v_name' requires a primitive, nullable primitive, or struct value"
+            reject_struct_weak_field = "struct field 'w_node' requires a primitive, string, supported nullable, or struct value"
             reject_struct_recursive = 'recursive inline struct'
             reject_struct_temporary_write = 'struct field assignment requires a mutable local'
             reject_struct_this_escape = "struct 'this' cannot escape"
             reject_struct_mutating_temporary = 'struct field assignment requires a mutable local'
             reject_struct_mutating_weak_field = 'struct field assignment requires a mutable local'
             reject_struct_custom_constructor_arity = "too many arguments to 'constructor'"
+            reject_exception_rethrow = 'rethrow is only permitted inside a catch clause'
+            reject_exception_field_write = 'exception fields are immutable'
+            reject_exception_non_exception_catch = "catch type 'Note' is not an exception"
             reject_cleanup_unterminated = 'unterminated block comment'
             reject_duplicate_arity = "duplicate function 'choose' with 1 parameters"
             reject_unknown_named_argument = "unknown named argument 'v_other' to 'score'"
             reject_duplicate_named_argument = "duplicate argument 'v_points' to 'score'"
             reject_missing_named_argument = "missing named argument 'v_points' to 'score'"
+            reject_enum_overflow = 'enum member value does not fit its backing type'
+            reject_enum_duplicate = 'duplicate enum value'
+            reject_enum_implicit_conversion = 'expected State, got int64'
+            reject_enum_builtin_override = "enum method 'count' conflicts with a built-in method"
+            reject_switch_nonexhaustive = "non-exhaustive switch expression for enum 'State'"
+            reject_switch_duplicate = 'duplicate switch pattern'
+            reject_switch_null_exhaustiveness = "nullable enum switch expression must include 'case null'"
         }
         foreach ($name in $rejections.Keys) {
             $source = Join-Path $PSScriptRoot ($name + '.vo4')
@@ -295,6 +405,7 @@ try {
         Write-Output 'PASS multi-file diagnostics identify the source file'
 
         $moduleRejections = @{
+            generic_private = "'generic_library._copy' is private to module 'generic_library'"
             private_app = "'geometry._multiply' is private to module 'geometry'"
             internal_app = "'geometry.internal_number' is private to module 'geometry'"
             private_type_app = "'geometry._Hidden' is private to module 'geometry'"
@@ -333,7 +444,7 @@ try {
     [Console]::OutputEncoding = $previousEncoding
     # Remove only the files this script creates inside its unique temporary directory.
     foreach ($name in @('probe.c', 'program.c', 'rejected.c', 'embedded_probe.h',
-        'map_probe.h', 'compiler_cleanup_probe.h', 'compiler-output.c', 'compiler-diagnostics.txt') + $probeFiles) {
+        'map_probe.h', 'managed_struct_probe.h', 'collection_replacement_probe.h', 'compiler_cleanup_probe.h', 'compiler-output.c', 'compiler-diagnostics.txt') + $probeFiles) {
         $artifact = Join-Path $scratchPath $name
         if (Test-Path -LiteralPath $artifact) { Remove-Item -LiteralPath $artifact }
     }

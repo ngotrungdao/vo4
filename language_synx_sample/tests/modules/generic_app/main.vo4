@@ -1,0 +1,14 @@
+module generic_app;
+import generic_library as lib;
+import generic_library { copy_value, Pair };
+
+void main() {
+    lib.Number v_number = copy_value(lib.Number(17));
+    print(v_number.v_number == 17);
+    print(`${lib.copy_value("text")}` == "text");
+    lib.Note w_note;
+    print(lib.expired(w_note));
+    print(lib.expired<lib.Note>(null));
+    Pair<lib.Number> v_pair = lib.Pair<lib.Number>(lib.Number(29));
+    print(v_pair.v_item.v_number == 29);
+}

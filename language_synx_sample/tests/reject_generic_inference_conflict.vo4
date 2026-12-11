@@ -1,0 +1,2 @@
+T first<T : value>(T v_input, T v_other) { return v_input; }
+void main() { first("text", true); }

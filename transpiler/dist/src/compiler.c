@@ -5,12 +5,42 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#define FLOAT VoWindowsFloat
+#include <windows.h>
+#undef FLOAT
+#undef BOOL
+#endif
 
 typedef struct Allocation {
     struct Allocation *next;
 } Allocation;
 
 static Allocation *allocations;
+static FILE *function_output;
+#ifdef _WIN32
+static wchar_t function_output_path[MAX_PATH];
+#endif
+
+FILE *open_function_output(void) {
+#ifdef _WIN32
+    wchar_t directory[MAX_PATH];
+    DWORD length = GetTempPathW(MAX_PATH, directory);
+    if (length && length < MAX_PATH &&
+        GetTempFileNameW(directory, L"vof", 0, function_output_path))
+        function_output = _wfopen(function_output_path, L"w+b");
+    else
+        *function_output_path = 0;
+#else
+    function_output = tmpfile();
+#endif
+    if (!function_output)
+        fail("could not open temporary C output");
+    return function_output;
+}
 static jmp_buf recovery;
 static const char *source_path;
 int line;
@@ -94,6 +124,16 @@ void require_visible(Token use, int exported) {
 }
 
 static void release_allocations(void) {
+    if (function_output) {
+        fclose(function_output);
+        function_output = NULL;
+    }
+#ifdef _WIN32
+    if (*function_output_path) {
+        DeleteFileW(function_output_path);
+        *function_output_path = 0;
+    }
+#endif
     while (allocations) {
         Allocation *block = allocations;
         allocations = block->next;
@@ -175,8 +215,10 @@ int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destinati
                          Vo4LoadModule load_module, void *context) {
     source_path = count ? sources[0].path : "<input>";
     functions = NULL;
+    reset_generics();
     classes = NULL;
     structs = NULL;
+    struct_layouts = NULL;
     map_types = NULL;
     modules = NULL;
     units = NULL;
@@ -208,7 +250,9 @@ int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destinati
             parse_source(files[i], module, 1);
     }
     check_import_cycles();
+    validate_generic_struct_names();
     validate_selective_imports(units);
+    specialize_functions();
     validate_functions(require_main);
     emit_program(destination);
     release_allocations();

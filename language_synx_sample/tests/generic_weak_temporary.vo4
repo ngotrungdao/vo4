@@ -1,0 +1,9 @@
+class Note {}
+
+bool alive<T : object>(T w_item) { return w_item != null; }
+
+void main() {
+    Note s_note = new Note();
+    print(alive(s_note));
+    print(alive<Note>(s_note));
+}

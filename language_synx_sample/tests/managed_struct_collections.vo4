@@ -1,0 +1,35 @@
+struct Record {
+    string v_key;
+    string v_value;
+}
+
+void main() {
+    Record v_source = Record(`key:${1}`, `value:${2}`);
+    Record v_new = Record(`key:${3}`, `value:${4}`);
+
+    List<Record> s_list = new List<Record>();
+    s_list.add(v_source);
+    s_list.replaceAt(0, v_new);
+    print(s_list[0] == v_new);
+    for (Record v_record in s_list) {
+        v_record.v_key = "copied";
+        print(s_list[0] == v_new);
+    }
+
+    Map<Record, Record> s_map = new Map<Record, Record>();
+    s_map.insert(v_source, v_new);
+    s_map[v_source] = v_source;
+    print((s_map[v_source] ?? v_new) == v_source);
+    for (Record v_key, Record v_data in s_map) {
+        v_data.v_value = "copied";
+        print(v_key == v_source && (s_map[v_key] ?? v_new) == v_source);
+    }
+
+    Set<Record> s_set = new Set<Record>();
+    Set<Record> s_other = new Set<Record>();
+    s_set.add(v_source);
+    s_other.add(v_new);
+    s_set.union(s_other, s_set);
+    print(s_set.contains(v_source) && s_set.contains(v_new));
+    print(s_other.count() == 1);
+}

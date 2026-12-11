@@ -1,0 +1,54 @@
+class Note { int64 v_value; }
+class Child extends Note {}
+class Other { int64 v_value; }
+class Box { Note e_note; }
+
+int64 read<T : object>(T w_item) {
+    return w_item?.v_value ?? -1;
+}
+
+int64 forward<T : object>(T w_item) {
+    return read<T>(w_item);
+}
+
+bool absent<T : object>(T w_item, {T _w_other}) {
+    return w_item == null && _w_other == null;
+}
+
+string describe<T : object, U : value>(T w_item, U v_label) {
+    return `${v_label}:${read(w_item)}`;
+}
+
+void main() {
+    Note s_note = new Note();
+    s_note.v_value = 7;
+    Note w_note = s_note;
+    print(read(w_note) == 7);
+    print(forward(w_note) == 7);
+    print(read<Note>(null) == -1);
+
+    Child s_child = new Child();
+    s_child.v_value = 9;
+    print(read<Note>(s_child) == 9);
+    print(read(s_child) == 9);
+    Other s_other = new Other();
+    s_other.v_value = 17;
+    print(read(s_other) == 17);
+
+    Box s_box = new Box();
+    s_box.e_note = new Note();
+    s_box.e_note?.v_value = 23;
+    print(read(s_box.e_note) == 23);
+
+    Note w_expired;
+    {
+        Note s_ephemeral = new Note();
+        s_ephemeral.v_value = 13;
+        w_expired = s_ephemeral;
+        print(read(w_expired) == 13);
+    }
+    print(read(w_expired) == -1);
+    print(forward(w_expired) == -1);
+    print(absent(null, _w_other: w_expired));
+    print(describe(w_expired, "expired") == "expired:-1");
+}

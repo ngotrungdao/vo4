@@ -1,0 +1,11 @@
+string get_message() {
+    try {
+        return "returned";
+    } finally {
+        print("return finally");
+    }
+}
+
+void main() {
+    print(get_message());
+}

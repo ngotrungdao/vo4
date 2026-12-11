@@ -1,0 +1,22 @@
+class Child { string v_label; }
+class Item {
+    Child e_child;
+    constructor() {
+        this.e_child = new Child();
+        this.e_child?.v_label = "owned:" + "child";
+    }
+}
+
+void main() {
+    Map<string, embed Item> s_owner = new Map<string, embed Item>();
+    Map<string, weak Child> s_map = new Map<string, weak Child>();
+    List<weak Child> s_list = new List<weak Child>();
+    s_owner.insert("one", new Item());
+    s_map.insert("owned:" + "key", s_owner["one"]?.e_child);
+    s_list.add(s_owner["one"]?.e_child);
+    s_list.reserve(48);
+    for (string v_key, Child w_child in s_map) {
+        s_owner.clear();
+        s_map.removeExpired();
+    }
+}

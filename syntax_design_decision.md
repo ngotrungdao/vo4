@@ -76,7 +76,7 @@ class ConChó {
 
 Value variables, properties, and parameters must use `v_`, or `_v_` where private visibility applies.
 
-- Functions and methods pass values by value using `v_`. This prefix covers primitives, strings, enums, unmanaged structs, and ordinary noncapturing function references.
+- Functions and methods pass values by value using `v_`. This prefix covers primitives, strings, enums, structs, and ordinary noncapturing function references.
 - Managed object properties use `w_` for weak references or `e_` for embedded children.
 - Functions and methods accept managed object parameters as weak references using `w_`. Ownership stays with the existing owner, including the parent of an embedded child.
 - Strong ownership (`s_`) is reserved for function-local declarations.
@@ -211,6 +211,40 @@ void main() {
 }
 ```
 
+## Exceptions
+
+Declare custom exception values with primitive or string fields. Field names use the `v_` or `_v_` prefix.
+
+```vo4
+exception Failure {
+    int64 v_code;
+    string v_message;
+}
+```
+
+Throw a constructed exception with its fields in declaration order, or rethrow the currently caught exception:
+
+```vo4
+throw Failure(7, "problem");
+rethrow;
+```
+
+Handle exceptions with typed catches, an optional final universal catch, and an optional `finally` block:
+
+```vo4
+try {
+    risky_operation();
+} catch (Failure v_error) {
+    print(v_error.v_message);
+} catch {
+    print("other exception");
+} finally {
+    print("cleanup");
+}
+```
+
+`rethrow;` is valid only inside a catch. Exception fields and catch bindings are immutable, and exception values cannot be stored in ordinary variables or passed to or returned from functions. Custom exceptions unwind managed scopes before propagation. Built-in runtime faults and out-of-memory conditions are not catchable in the current implementation.
+
 ## Embedded class fields
 
 An `s_` binding owns the root of an ownership tree and is declared only inside a function. Its binding is permanent and its scope controls the root's lifetime. An `e_` class field owns a child beneath that root. Fresh construction in the field gives the child one parent for its lifetime. Class fields that refer to existing objects use `w_`, which leaves ownership with the existing owner. A weak back-reference to a parent is valid and creates no ownership cycle.
@@ -324,6 +358,21 @@ A weak map accepts existing compatible object references or null. When a target 
 Embedded maps use `insert(key, new T(...))` for a new key and `replace(key, new T(...))` for an existing key. Indexed access observes the owned object and yields null for a missing key. Replacement destroys the old subtree only after the new one is ready to commit. Removing a key or clearing the map destroys its owned objects. The runtime rejects structural edits through an alias while an element constructor is running.
 
 Key/value iteration binds both values from the current entry before executing the body. Key and value copies are independent of subsequent entry updates. A weak value binding observes the object from that iteration and yields null for an expired target. A weak iterator does not keep the map or its elements alive. Scope exit, `continue`, `break`, `return`, and runtime failure release the loop's copies and temporary weak handles.
+
+## Sets
+
+`Set<T>` stores unique values in insertion order. Supported element types are the same as map keys. Create a set with `new Set<T>()` in an `s_` local or an `e_` field. A `w_` reference can observe an existing set.
+
+| Operation | Behavior |
+| --- | --- |
+| `add(value)` | Returns `true` for a new element and `false` for a duplicate. |
+| `contains(value)`, `remove(value)` | Test membership or remove an element. Both return `bool`. |
+| `count()`, `isEmpty()`, `clear()` | Query or empty the set. |
+| `for (T v_item in set)` | Iterates over copies in insertion order. |
+| `union(other, destination)` | Replaces the destination with the left set's values, then the right set's additional values. |
+| `intersection(other, destination)`, `difference(other, destination)` | Replace the destination with matching or remaining values in left-set order. |
+
+Set operations build their result before changing the destination. The destination can be either input set. Allocation failure preserves the existing sets. Changes to a set during active iteration raise a runtime error. Duplicate adds and missing removals leave iteration valid. Through `?.`, an absent set skips the operation and yields null for queries that return a value.
 
 ## String values
 
@@ -547,11 +596,28 @@ void main() {
 }
 ```
 
-Assignment, parameters, and returns copy the complete value. `==` and `!=` compare fields of the same struct type recursively, including the presence of nullable primitive fields. Padding has no effect on equality.
+Assignment, parameters, and returns copy the complete value. `==` and `!=` compare fields of the same struct type recursively, including exact string contents and the presence of nullable fields. Padding has no effect on equality.
 
-This milestone supports primitive fields, nullable primitive fields, and nested structs. A class can also contain a struct field. Reading that field through a weak class reference gives a potentially absent value copy, which can be given a fallback with `??`. Assign a replacement struct through `?.` to update such a field. Direct nested mutation is supported for locals and fields reached through a live strong owner.
+Structs support primitive fields, string fields, their supported nullable forms, and nested structs. A class can also contain a struct field. Reading that field through a weak class reference gives a potentially absent value copy, which can be given a fallback with `??`. Assign a replacement struct through `?.` to update such a field. Direct nested mutation is supported for locals and fields reached through a live strong owner.
 
-The compiler rejects recursive inline layouts. Structs have no independent heap allocation or weak control block. Object references and dynamic strings are prohibited in struct fields.
+The compiler rejects recursive inline layouts and object-reference fields, including weak references. A struct is stored inline. Its string fields may own heap buffers.
+
+### String fields and copying
+
+```vo4
+struct Note {
+    string v_title;
+}
+
+void main() {
+    Note v_original = Note("First");
+    Note v_copy = v_original;
+    v_copy.v_title = "Revised";
+    print(v_original.v_title); // First
+}
+```
+
+A struct copy prepares all string fields, including strings in nested structs, before committing a replacement. If an allocation fails, the partial copy is released and the source and destination are unchanged before the usual runtime failure cleanup begins. Successful assignment releases the old destination and installs the prepared value. Parameters and returns preserve value semantics, and scope exit or failed construction releases any initialized string fields. Structs with only unmanaged fields keep their allocation-free copy behavior.
 
 A struct may declare one custom `constructor(...)`. Call it as `TypeName(...)`. Its fields start at their type defaults, and it initializes them through `this.`. A custom constructor replaces the generated field-wise constructor. Default initialization of an uninitialized declaration still applies the type defaults.
 
@@ -631,12 +697,186 @@ public int64 rectangle_area(int64 v_width, int64 v_height) {
 
 Run `vo4c app/main.vo4` from the project root, or pass the path to the entry file from another directory.
 
+## Enums and switch
+
+Enums use fixed-width backing storage. The backing type is optional and defaults to `int32`; members may have explicit integer values, and automatic values continue from the preceding member.
+
+```vo4
+enum Status : uint8 {
+    Ready = 5,
+    Busy,
+    Done
+}
+
+void main() {
+    Status v_status;
+    print(v_status == Status.Ready);
+    print(Status.count);
+    print(Status.Ready.name());
+    for (Status v_member in Status) {
+        print(v_member.name());
+    }
+}
+```
+
+The first declared member is the default value. Nullable enums use `Status?`. `Status.fromInt64(value)` validates and returns an enum or raises `EnumConversionError`; `Status.tryFromInt64(value)` returns a nullable enum. `value.toInt64()` and `value.name()` provide conversions and name lookup. Enum members are stored in immutable static metadata; iteration follows declaration order and does not allocate.
+
+Switch statements and expressions use these forms:
+
+```vo4
+switch (v_status) {
+    case Status.Ready: print("ready");
+    case Status.Busy: print("busy");
+    case Status.Done: print("done");
+}
+
+string v_label = switch (v_status) {
+    case Status.Ready => "ready",
+    case Status.Busy => "busy",
+    case Status.Done => "done"
+};
+```
+
+Supported patterns are constant values (including enum members), `null`, runtime class types, and shallow positional struct destructuring:
+
+```vo4
+switch (w_animal) {
+    case is Dog w_dog: print(w_dog?.v_name);
+    case null: print("expired");
+    default: print("other");
+}
+
+int64 v_number = switch (v_point) {
+    case Point(v_x, v_y) => v_x + v_y,
+    default => 0
+};
+```
+
+Object pattern bindings use `w_` and remain weak; struct fields bind in declaration order to independent `v_` copies. `_` can ignore a struct field. Subjects are evaluated once, arms never fall through, and `break` exits the nearest switch or loop while `continue` targets the nearest loop. Enum switches without `default` must cover every member, plus `null` for nullable enums. Switch expressions require all enum members, both bool values, or a `default`. Nested, collection/rest, and custom-extractor patterns are deferred.
+
 ## Still to specify
 
 - The complete keyword list is deferred. For now, `x` is reserved as the multiplication operator.
 - Variable reassignment and compound assignment operators.
 - Default arguments, overloads distinguished by parameter type, and method or constructor overloading.
-- C-style `for`, `do`/`while`, iteration over non-list collections, and `switch` syntax.
+- C-style `for`, `do`/`while`, and iteration over non-list collections.
 - Package manifests.
 - Exact comment nesting and documentation rules.
 - Explicit nullable struct types and layout queries.
+
+## Generic functions
+
+```vo4
+T identity<T : value>(T v_input) {
+    T v_copy = v_input;
+    return v_copy;
+}
+
+void main() {
+    print(identity<int64>(42));
+    print(identity("Bình"));
+}
+```
+
+- A top-level generic function declares one or more type parameters, each with a constraint such as `T : value`. A call can omit the type arguments, as in `identity("Bình")`, or supply the full list explicitly, as in `identity<string>("Bình")`. For an explicit call, place `<` immediately after the function name.
+- Inference matches positional and named arguments to their parameter types. A typed argument provides its value type. An expected result type can fill an unresolved parameter, as in `string v_text = default_value();` for a function returning `T`. Numeric literals use a type already determined by the call when possible and otherwise default to `int64` or `float64`. A bare `null` needs another source of type information. Missing or conflicting inference produces a compiler error.
+- A `value` type argument can be a supported primitive, string, nullable value, or declared struct. Value parameters use `v_` or `_v_`. A generic function may also return `void`.
+- Generic functions follow the existing module visibility and import rules. One generic declaration per name per module is supported. For a call without explicit type arguments, an ordinary function of the same name and arity takes precedence under the current overload rules.
+- The compiler checks the body for each used type tuple and emits one concrete C function per tuple. Recursive calls reuse an existing specialization with the same arguments. The compiler limits a build to 1,024 specializations.
+- Explicit and inferred calls share the same specialization for the same type tuple. It uses normal value copying and scope cleanup, including cleanup of live string values in both caller and callee when an allocation fails.
+- Partial type-argument lists, additional function constraints, and generic methods are future milestones.
+
+### Weak parameters constrained by object
+
+```vo4
+class Note {}
+
+bool expired<T : object>(T w_item) {
+    return w_item == null;
+}
+
+void main() {
+    Note w_saved;
+    {
+        Note s_note = new Note();
+        w_saved = s_note;
+        print(expired(w_saved)); // false
+    }
+    print(expired(w_saved));     // true
+    print(expired<Note>(null));  // true
+}
+```
+
+- A class type argument supplies the concrete class for `T`. The parameter uses `w_` or `_w_` to specify weak ownership. A `T : object` type parameter can appear as a weak parameter or be forwarded to another generic call.
+- Inference uses the static class of the argument, including an expired weak reference. A bare `null` supplies no class. Use an explicit type argument if no other argument determines it. Conflicting inferred classes produce a compile-time error. Explicit calls can use the ordinary weak upcast rules.
+- A live strong or embedded object can be observed through a weak parameter. The call uses the ordinary weak-reference lifetime rules, so it releases its temporary handles on return or runtime failure and cannot extend the object's lifetime. Access through `?.` skips expired targets.
+- Function signatures support class type arguments in weak parameters. Embedded or strong parameters and object type parameter returns are outside the supported syntax.
+
+## Generic classes with embedded and weak fields
+
+```vo4
+class Note {
+    int64 v_value;
+    constructor(int64 v_value) { this.v_value = v_value; }
+}
+
+class Owner<T : object> {
+    T e_item;
+
+    constructor(int64 v_value) {
+        this.e_item = new T(v_value);
+    }
+}
+
+void main() {
+    Note w_note;
+    {
+        Owner<Note> s_owner = new Owner<Note>(42);
+        w_note = s_owner.e_item;
+        print(w_note?.v_value ?? -1);
+    }
+    print(w_note == null);
+}
+```
+
+- Declare one or more parameters with `T : object` on a concrete class. Supply every class type argument explicitly in declarations and construction. A fully specialized generic class can serve as a class argument, as in `Owner<Owner<Note>>`.
+- Use `e_` or `_e_` for an embedded field of a type parameter. Initialize the field with `new T(...)` under the ordinary embedded-field rules. The compiler checks the constructor arguments against the concrete class.
+- The compiler emits one concrete class per type tuple. Each instance owns its embedded children. Destroying the owner destroys those children and expires weak observers. If a constructor fails, unwinding releases the child being constructed, any children already attached to the owner, and the owner itself.
+- Generic classes currently support constructors, ordinary methods, and module imports. Generic inheritance, generic interfaces, and inferring type arguments at construction are future milestones.
+
+### Weak fields
+
+```vo4
+class Observer<T : object> {
+    T w_item;
+}
+```
+
+- `T w_item` and `T _w_item` specialize to weak fields of the supplied class. A newly created weak field defaults to `null`. Assign a compatible reference or `null` using the ordinary weak assignment rules.
+- When the target is destroyed, the field reads as `null` and `?.` skips access. Replacing or clearing the field releases its previous weak handle. Destroying the observer, including unwinding a failed constructor, releases its handles without destroying any live target.
+- One specialization can use both `T e_item` and `T w_alias`. The embedded field owns its child, and the weak field can observe that child.
+
+## Generic unmanaged structs
+
+```vo4
+struct Pair<T : unmanaged> {
+    T v_left;
+    T v_right;
+}
+
+Pair<int64> changed(Pair<int64> v_pair) {
+    v_pair.v_left = 42;
+    return v_pair;
+}
+
+void main() {
+    Pair<int64> v_original = Pair<int64>(3, 4);
+    Pair<int64> v_changed = changed(v_original);
+    print(v_original.v_left); // 3
+    print(v_changed.v_left);  // 42
+}
+```
+
+- Generic struct declarations use `T : unmanaged`. Supply every type argument explicitly in a type name or constructor call. Supported arguments are primitives, nullable primitives, and unmanaged structs, including other concrete specializations.
+- Each specialization is an ordinary struct value. Assignment, parameter passing, and return copy the value. Existing struct constructors, methods, and field layout rules apply.
+- `T : unmanaged` rejects strings, nullable strings, structs that contain them recursively, and object references as type arguments. A generic struct can separately declare a concrete string field. That makes the specialization managed even if its type arguments are unmanaged. Weak fields and recursive inline layouts remain prohibited.

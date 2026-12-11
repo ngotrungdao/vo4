@@ -47,8 +47,12 @@ static const char *const vo_types[] = {
 };
 
 StructType *find_struct(Token name) {
+    if (name.generic_type)
+        return generic_struct_export(name) < 0 ? NULL : intern_generic_struct(name.generic_type);
     for (StructType *structure = structs; structure; structure = structure->next)
-        if (structure->module == token_module(name) && equal(structure->name.text, name.text))
+        if ((structure->module == token_module(name) ||
+             (!structure->name.unit && !structure->name.qualified)) &&
+            equal(structure->name.text, name.text))
             return structure;
     return NULL;
 }
@@ -59,7 +63,9 @@ void validate_selective_imports(SourceUnit *units) {
             for (ImportSelection *selection = entry->selections; selection; selection = selection->next) {
                 Token name = selection->name;
                 StructType *local_struct = find_struct(name);
-                if (find_function(name) || find_class(name) || (local_struct && local_struct->defined)) {
+                if (find_function(name) || generic_function_export(name) >= 0 ||
+                    generic_class_export(name) >= 0 || generic_struct_export(name) >= 0 ||
+                    find_class(name) || (local_struct && local_struct->defined)) {
                     locate(name);
                     fail("imported name '%s' conflicts with a declaration in module '%s'", name.text, unit->module->name);
                 }
@@ -76,6 +82,15 @@ void validate_selective_imports(SourceUnit *units) {
                         exported |= function->exported;
                     }
                 }
+                int generic_struct = generic_struct_export(name);
+                found |= generic_struct >= 0;
+                exported |= generic_struct == 1;
+                int generic_class = generic_class_export(name);
+                found |= generic_class >= 0;
+                exported |= generic_class == 1;
+                int generic = generic_function_export(name);
+                found |= generic >= 0;
+                exported |= generic == 1;
                 if (!found) {
                     locate(name);
                     fail("module '%s' has no declaration '%s'", entry->module->name, name.text);
@@ -95,6 +110,8 @@ StructType *struct_for_type(Type type) {
 }
 
 StructType *intern_struct(Token name) {
+    if (name.generic_type)
+        return intern_generic_struct(name.generic_type);
     StructType *structure = find_struct(name);
     if (!structure) {
         structure = allocate(sizeof(*structure));
@@ -120,6 +137,8 @@ Function *resolve_struct_method(Expression *e, StructType *structure) {
     if (e->weak_access)
         fail("struct methods use '.' on a non-null value");
     Function *method = find_struct_method(structure, e->token.text);
+    if (method && method->static_method)
+        method = NULL;
     if (!method)
         fail("struct '%s' has no method '%s'", structure->name.text, e->token.text);
     if (method->name.text[0] == '_' && current_struct != structure)
@@ -127,21 +146,54 @@ Function *resolve_struct_method(Expression *e, StructType *structure) {
     return method;
 }
 
+Function *resolve_enum_static_method(Expression *e, StructType *enumeration) {
+    if (!enumeration || !enumeration->enum_type)
+        return NULL;
+    for (Function *method = enumeration->methods; method; method = method->next) {
+        if (method->static_method && equal(method->name.text, e->token.text)) {
+            if (method->name.text[0] == '_' && current_struct != enumeration)
+                fail("method '%s' is private", method->name.text);
+            return method;
+        }
+    }
+    return NULL;
+}
+
 const char *type_name(Type type) {
+    if (type <= -FIRST_STRUCT && has_nullable_storage(type)) {
+        StructType *structure = struct_for_type(-type);
+        size_t length = strlen(structure->name.text);
+        char *name = allocate(length + 2);
+        memcpy(name, structure->name.text, length);
+        name[length] = '?';
+        name[length + 1] = 0;
+        return name;
+    }
     StructType *structure = struct_for_type(type);
     return structure ? structure->name.text : vo_types[type];
 }
 
 int has_nullable_storage(Type type) {
-    return type >= NULL_INTEGER && type <= NULL_TEXT;
+    if (type >= NULL_INTEGER && type <= NULL_TEXT)
+        return 1;
+    if (type <= -FIRST_STRUCT) {
+        StructType *structure = struct_for_type(-type);
+        return structure && structure->enum_type;
+    }
+    return 0;
 }
 
 Type base_value_type(Type type) {
-    return has_nullable_storage(type) ? type - NULL_INTEGER + INTEGER : type;
+    if (type >= NULL_INTEGER && type <= NULL_TEXT)
+        return type - NULL_INTEGER + INTEGER;
+    return type <= -FIRST_STRUCT && has_nullable_storage(type) ? -type : type;
 }
 
 Type nullable_type(Type type) {
-    return type >= INTEGER && type <= TEXT ? type - INTEGER + NULL_INTEGER : INVALID;
+    if (type >= INTEGER && type <= TEXT)
+        return type - INTEGER + NULL_INTEGER;
+    StructType *structure = struct_for_type(type);
+    return structure && structure->enum_type ? -type : INVALID;
 }
 
 Type type_of(const char *text) {
@@ -149,6 +201,15 @@ Type type_of(const char *text) {
         if (equal(text, vo_types[type]))
             return type;
     return INVALID;
+}
+
+EnumMember *find_enum_member(StructType *enumeration, const char *name) {
+    if (!enumeration || !enumeration->enum_type)
+        return NULL;
+    for (EnumMember *member = enumeration->enum_members; member; member = member->next)
+        if (equal(member->name.text, name))
+            return member;
+    return NULL;
 }
 
 Binding *find_local(const char *name) {
@@ -182,7 +243,8 @@ int comparison(const char *operator) {
 
 Function *find_function(Token name) {
     for (Function *function = functions; function; function = function->next)
-        if (token_module(function->name) == token_module(name) && equal(function->name.text, name.text))
+        if (!function->specialization_id && token_module(function->name) == token_module(name) &&
+            equal(function->name.text, name.text))
             return function;
     return NULL;
 }
@@ -196,13 +258,15 @@ unsigned parameter_count(Function *function) {
 
 static Function *find_function_with_arity(Token name, unsigned count) {
     for (Function *function = functions; function; function = function->next)
-        if (token_module(function->name) == token_module(name) &&
+        if (!function->specialization_id && token_module(function->name) == token_module(name) &&
             equal(function->name.text, name.text) && parameter_count(function) == count)
             return function;
     return NULL;
 }
 
 Function *find_function_call(Expression *call) {
+    if (call->specialization)
+        return call->specialization;
     unsigned count = 0;
     for (Expression *argument = call->arguments; argument; argument = argument->next)
         ++count;
@@ -257,6 +321,8 @@ Function *resolve_method(Expression *e, Binding *receiver) {
 }
 
 Class *find_class(Token name) {
+    if (name.generic_type)
+        return generic_struct_export(name) >= 0 ? NULL : resolve_generic_class(name.generic_type);
     for (Class *class_type = classes; class_type; class_type = class_type->next)
         if (token_module(class_type->name) == token_module(name) && equal(class_type->name.text, name.text))
             return class_type;
@@ -269,6 +335,8 @@ Class *require_class(Token name) {
         locate(name);
         if (find_struct(name))
             fail("struct '%s' is a value and cannot be used as an object reference", name.text);
+        if (generic_class_export(name) >= 0)
+            fail("generic class '%s' requires explicit type arguments", name.text);
         fail("unknown class '%s'", name.text);
     }
     require_visible(name, class_type->exported);
@@ -343,6 +411,8 @@ Binding *resolve_list_receiver(Expression *e) {
     Binding *receiver = object_binding(e->left);
     if (!receiver->list_type)
         fail("list operation requires List<embed T>");
+    if (receiver->list_type < 0 && map_type(receiver->list_type)->value == VOID && e->kind == INDEX)
+        fail("set elements are accessed with contains() or for-in");
     if ((receiver->type != OBJECT) != e->weak_access) {
         if (e->kind == INDEX)
             fail("use %s for this list index", receiver->type == OBJECT ? "'[index]'" : "'?.[index]'");
@@ -443,14 +513,34 @@ Type hint(Expression *e) {
                list_type == LIST_WEAK ? WEAK : EMBEDDED;
     }
     case METHOD: {
+        if (e->left->kind == VARIABLE && !find_local(e->left->token.text)) {
+            StructType *enumeration = find_struct(e->left->token);
+            if (enumeration && enumeration->enum_type) {
+                Function *method = resolve_enum_static_method(e, enumeration);
+                if (method)
+                    return base_value_type(method->type);
+                if (equal(e->token.text, "count"))
+                    return INTEGER;
+                if (equal(e->token.text, "fromInt64") ||
+                    equal(e->token.text, "tryFromInt64"))
+                    return enumeration->type;
+                fail("enum '%s' has no static method '%s'", enumeration->name.text, e->token.text);
+            }
+        }
         Type receiver_type = hint(e->left);
         if (receiver_type == TEXT)
             return string_operation(e->token)->result;
         StructType *structure = struct_for_type(receiver_type);
+        if (structure && structure->enum_type &&
+            (equal(e->token.text, "name") || equal(e->token.text, "toInt64")))
+            return equal(e->token.text, "name") ? TEXT : INTEGER;
         if (structure)
             return base_value_type(resolve_struct_method(e, structure)->type);
         Binding *receiver = object_binding(e->left);
         if (receiver->list_type < 0) {
+            MapType *map = map_type(receiver->list_type);
+            if (map->value == VOID && (equal(e->token.text, "add") || equal(e->token.text, "contains")))
+                return BOOL;
             if (equal(e->token.text, "containsKey") || equal(e->token.text, "remove") ||
                 equal(e->token.text, "isEmpty"))
                 return BOOL;
@@ -476,14 +566,25 @@ Type hint(Expression *e) {
         local = find_local(e->token.text);
         return local ? base_value_type(local->type) : INVALID;
     case FIELD:
+        if (e->left->kind == VARIABLE && !find_local(e->left->token.text)) {
+            StructType *enumeration = find_struct(e->left->token);
+            if (find_enum_member(enumeration, e->token.text)) {
+                require_visible(e->left->token, enumeration->exported);
+                return enumeration->type;
+            }
+            if (enumeration && enumeration->enum_type && equal(e->token.text, "count"))
+                return INTEGER;
+        }
         return base_value_type(resolve_field(e)->type);
     case CALL: {
-        StructType *structure = find_struct(e->token);
+        StructType *structure = e->specialization ? NULL : find_struct(e->token);
         if (structure) {
             require_visible(e->token, structure->exported);
             return structure->type;
         }
         function = find_function_call(e);
+        if (!function)
+            function = infer_generic_call(e, INVALID, 0);
         return function ? base_value_type(function->type) : INVALID;
     }
     case NEGATE:
@@ -494,6 +595,13 @@ Type hint(Expression *e) {
         Type left = hint(e->left);
         return left ? left : hint(e->right);
     }
+    case SWITCH_EXPRESSION:
+        for (SwitchArm *arm = e->switch_arms; arm; arm = arm->next) {
+            Type result = arm->result ? hint(arm->result) : INVALID;
+            if (result)
+                return result;
+        }
+        return INVALID;
     }
     return INVALID;
 }
@@ -506,10 +614,20 @@ int has_fractional_literal(Expression *e) {
 }
 
 static void validate_parameters(Function *function) {
+    StructType *result = struct_for_type(function->type);
+    if (result && result->exception_type) {
+        locate(function->name);
+        fail("functions cannot return exception values");
+    }
     for (Binding *parameter = function->parameters; parameter; parameter = parameter->next) {
         if (parameter->type == VOID)
             fail("parameter '%s' cannot have type void", parameter->name);
-        if (parameter->type == WEAK) {
+        StructType *parameter_type = struct_for_type(parameter->type);
+        if (parameter_type && parameter_type->exception_type) {
+            locate(function->name);
+            fail("functions cannot accept exception values");
+        }
+        if (parameter->type == WEAK && !parameter->class_type) {
             parameter->class_type = reference_class(parameter->class_name, parameter->list_type);
         }
     }
@@ -632,20 +750,32 @@ static void validate_contracts(Class *class_type) {
 static void validate_structs(void) {
     StructType **tail = &struct_layouts;
     size_t remaining = 0;
-    struct_layouts = NULL;
+    while (*tail)
+        tail = &(*tail)->layout_next;
     for (StructType *structure = structs; structure; structure = structure->next) {
+        if (structure->ordered)
+            continue;
         locate(structure->name);
+        if (!structure->defined && find_class(structure->name))
+            fail("catch type '%s' is not an exception", structure->name.text);
         if (!structure->defined)
             fail("unknown struct '%s'", structure->name.text);
         if (structure->external_use.text)
             require_visible(structure->external_use, structure->exported);
-        if (find_class(structure->name) || find_function(structure->name) ||
+        if (find_class(structure->name) || generic_class_export(structure->name) >= 0 ||
+            find_function(structure->name) ||
             equal(structure->name.text, "print"))
             fail("struct '%s' conflicts with another declaration", structure->name.text);
         for (Binding *field = structure->fields; field; field = field->next) {
             Type type = base_value_type(field->type);
-            if (type < INTEGER || (type > BOOL && type < FIRST_STRUCT))
-                fail("struct field '%s' requires a primitive, nullable primitive, or struct value",
+            StructType *field_type = struct_for_type(type);
+            if (structure->exception_type && type >= FIRST_STRUCT &&
+                (!field_type || !field_type->enum_type))
+                fail("exception field '%s' must be a primitive, string, or enum value", field->name);
+            if (!structure->exception_type && field_type && field_type->exception_type)
+                fail("exception values cannot be stored in fields");
+            if (type < INTEGER || (type > TEXT && type < FIRST_STRUCT))
+                fail("struct field '%s' requires a primitive, string, supported nullable, or struct value",
                      field->name);
         }
         for (Function *method = structure->methods; method; method = method->next) {
@@ -657,6 +787,8 @@ static void validate_structs(void) {
                     fail("method '%s' conflicts with a field", method->name.text);
             validate_parameters(method);
         }
+        if (structure->enum_type && structure->fields)
+            fail("enum '%s' cannot have instance fields", structure->name.text);
         if (structure->constructor)
             validate_parameters(structure->constructor);
         remaining++;
@@ -673,6 +805,17 @@ static void validate_structs(void) {
                     break;
             }
             if (!field) {
+                for (Binding *member = structure->fields; member; member = member->next) {
+                    StructType *nested = struct_for_type(member->type);
+                    if (base_value_type(member->type) == TEXT || (nested && nested->managed))
+                        structure->managed = 1;
+                }
+                if (structure->enum_type)
+                    structure->managed = 0;
+                if (structure->managed && structure->unmanaged_use.text) {
+                    locate(structure->unmanaged_use);
+                    fail("generic type argument '%s' must be an unmanaged value", structure->name.text);
+                }
                 structure->ordered = 1;
                 *tail = structure;
                 tail = &structure->layout_next;
@@ -709,33 +852,6 @@ static StructType *receiver_path(StructType *owner, Expression *e) {
     return NULL;
 }
 
-static void scan_template(Expression *e) {
-    if (e->template_scanned)
-        return;
-    e->template_scanned = 1;
-    const char *cursor = e->token.text + 1;
-    const char *end = cursor + strlen(cursor) - 1;
-    Expression **tail = &e->arguments;
-    int saved_line = line;
-    while (cursor < end) {
-        if (*cursor == '\\' && cursor + 1 < end) {
-            cursor += 2;
-        } else if (cursor[0] == '$' && cursor[1] == '{') {
-            Parser parser = {.rest = cursor + 2, .line = e->token.line, .path = e->token.path,
-                             .unit = e->token.unit};
-            advance(&parser);
-            *tail = parse_expression(&parser, 1, 0);
-            if (!equal(parser.token.text, "}"))
-                fail("expected '}' after template expression");
-            tail = &(*tail)->next;
-            cursor = parser.rest;
-        } else {
-            cursor++;
-        }
-    }
-    line = saved_line;
-}
-
 static int expression_mutates(StructType *owner, Expression *e) {
     if (!e)
         return 0;
@@ -745,8 +861,6 @@ static int expression_mutates(StructType *owner, Expression *e) {
         if (method && method->mutates_receiver)
             return 1;
     }
-    if (e->kind == LITERAL && e->token.kind == TEMPLATE)
-        scan_template(e);
     for (Expression *arg = e->arguments; arg; arg = arg->next)
         if (expression_mutates(owner, arg))
             return 1;
@@ -776,11 +890,30 @@ static void infer_struct_mutation(void) {
     } while (changed);
 }
 
-void validate_functions(int require_main) {
-    validate_structs();
+void validate_late_generic_structs(void) {
+    for (StructType *structure = structs; structure; structure = structure->next) {
+        if (!structure->ordered) {
+            validate_structs();
+            infer_struct_mutation();
+            break;
+        }
+    }
+}
+
+void validate_specialization_types(void) {
+    for (StructType *structure = structs; structure; structure = structure->next) {
+        if (!structure->defined) {
+            locate(structure->name);
+            fail("unknown struct '%s'", structure->name.text);
+        }
+        if (structure->external_use.text)
+            require_visible(structure->external_use, structure->exported);
+    }
     for (MapType *type = map_types; type; type = type->next) {
         if (!map_key_supported(type->key)) {
             locate(type->declaration);
+            if (type->value == VOID)
+                fail("type '%s' is not a supported set element", type_name(type->key));
             fail("type '%s' is not a supported map key", type_name(type->key));
         }
         if (type->value == WEAK || type->value == EMBEDDED)
@@ -788,47 +921,69 @@ void validate_functions(int require_main) {
         if (type->value == EMBEDDED && type->referent->interface_type)
             fail("an embedded map requires a class value type");
     }
-    infer_struct_mutation();
-    for (Class *class_type = classes; class_type; class_type = class_type->next) {
-        locate(class_type->name);
-        if (find_class(class_type->name) != class_type)
-            fail("duplicate class '%s'", class_type->name.text);
-        if (class_type->base_name.text) {
-            class_type->base = require_class(class_type->base_name);
-            if (class_type->base->interface_type)
-                fail("extends requires a base class");
-        }
-        for (InterfaceLink *link = class_type->interfaces; link; link = link->next) {
-            link->type = require_class(link->name);
-            locate(link->name);
-            if (!link->type->interface_type)
-                fail("implements requires an interface");
-            for (InterfaceLink *previous = class_type->interfaces; previous != link; previous = previous->next)
-                if (previous->type == link->type)
-                    fail("duplicate interface '%s'", link->name.text);
-        }
-        for (Binding *field = class_type->fields; field; field = field->next) {
-            field->declaring_class = class_type;
-            if (field->type == WEAK || field->type == EMBEDDED)
-                field->class_type = reference_class(field->class_name, field->list_type);
-            if (field->class_type && field->class_type->interface_type &&
-                field->type == EMBEDDED && !field->list_type)
-                fail("interface references must be weak");
-        }
-        for (Function *method = class_type->methods; method; method = method->next) {
-            locate(method->name);
-            if (find_own_method(class_type, method->name.text) != method)
-                fail("duplicate method '%s'", method->name.text);
-            for (Binding *field = class_type->fields; field; field = field->next)
-                if (equal(field->name, method->name.text))
-                    fail("method '%s' conflicts with a field", method->name.text);
-            validate_parameters(method);
-        }
-        if (class_type->constructor) {
-            locate(class_type->constructor->name);
-            validate_parameters(class_type->constructor);
-        }
+}
+
+static void validate_class_members(Class *class_type) {
+    locate(class_type->name);
+    if (find_class(class_type->name) != class_type)
+        fail("duplicate class '%s'", class_type->name.text);
+    if (class_type->base_name.text) {
+        class_type->base = require_class(class_type->base_name);
+        if (class_type->base->interface_type)
+            fail("extends requires a base class");
     }
+    for (InterfaceLink *link = class_type->interfaces; link; link = link->next) {
+        link->type = require_class(link->name);
+        locate(link->name);
+        if (!link->type->interface_type)
+            fail("implements requires an interface");
+        for (InterfaceLink *previous = class_type->interfaces; previous != link; previous = previous->next)
+            if (previous->type == link->type)
+                fail("duplicate interface '%s'", link->name.text);
+    }
+    for (Binding *field = class_type->fields; field; field = field->next) {
+        StructType *field_type = struct_for_type(field->type);
+        if (field_type && field_type->exception_type)
+            fail("exception values cannot be stored in fields");
+        field->declaring_class = class_type;
+        if ((field->type == WEAK || field->type == EMBEDDED) && !field->class_type)
+            field->class_type = reference_class(field->class_name, field->list_type);
+        if (field->class_type && field->class_type->interface_type &&
+            field->type == EMBEDDED && !field->list_type)
+            fail("interface references must be weak");
+    }
+    for (Function *method = class_type->methods; method; method = method->next) {
+        locate(method->name);
+        if (find_own_method(class_type, method->name.text) != method)
+            fail("duplicate method '%s'", method->name.text);
+        for (Binding *field = class_type->fields; field; field = field->next)
+            if (equal(field->name, method->name.text))
+                fail("method '%s' conflicts with a field", method->name.text);
+        validate_parameters(method);
+    }
+    if (class_type->constructor) {
+        locate(class_type->constructor->name);
+        validate_parameters(class_type->constructor);
+    }
+}
+
+void validate_late_generic_classes(void) {
+    for (Class *class_type = classes; class_type; class_type = class_type->next) {
+        if (!class_type->generic_instance || class_type->ordered)
+            continue;
+        validate_class_members(class_type);
+        validate_inheritance(class_type);
+        validate_contracts(class_type);
+        class_type->ordered = 1;
+    }
+}
+
+void validate_functions(int require_main) {
+    validate_structs();
+    validate_specialization_types();
+    infer_struct_mutation();
+    for (Class *class_type = classes; class_type; class_type = class_type->next)
+        validate_class_members(class_type);
     order_classes();
     for (Class *class_type = classes; class_type; class_type = class_type->next)
         validate_inheritance(class_type);
@@ -840,7 +995,8 @@ void validate_functions(int require_main) {
         locate(function->name);
         if (equal(function->name.text, "print"))
             fail("reserved function name '%s'", function->name.text);
-        if (find_function_with_arity(function->name, parameter_count(function)) != function)
+        if (!function->specialization_id &&
+            find_function_with_arity(function->name, parameter_count(function)) != function)
             fail("duplicate function '%s' with %u parameters", function->name.text,
                  parameter_count(function));
         if (equal(function->name.text, "main")) {

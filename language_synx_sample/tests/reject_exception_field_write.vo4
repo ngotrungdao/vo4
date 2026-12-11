@@ -1,0 +1,11 @@
+exception Failure {
+    int64 v_code;
+}
+
+void main() {
+    try {
+        throw Failure(1);
+    } catch (Failure v_error) {
+        v_error.v_code = 2;
+    }
+}

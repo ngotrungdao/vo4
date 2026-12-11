@@ -1,0 +1,17 @@
+class Note {}
+class Observer<T : object> {
+    T w_item;
+    string v_label;
+
+    constructor(T w_input) {
+        this.w_item = w_input;
+        this.v_label = `observation:${7}`;
+        int64 v_zero;
+        int64 v_fault = 1 : v_zero;
+    }
+}
+
+void main() {
+    Note s_note = new Note();
+    Observer<Note> s_observer = new Observer<Note>(s_note);
+}

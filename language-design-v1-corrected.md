@@ -186,6 +186,7 @@ A null check never turns a weak pointer into a strong one or a permanently valid
 - Lossless implicit conversions only; lossy explicit. Mixed numeric operands require compatible explicit types; no automatic promotion. Bool is not numeric. Literals contextual; default integer int64, floating literal float64.
 - IEEE floating-point semantics including NaN, infinity, signed zero and subnormals. Explicit checked operations; float-to-int truncation with range/NaN/infinity checks; lossy int-to-float explicit; exact conversion and rounding facilities.
 - Nullable primitives, strings, structs, enums, flags and distinct values; inline representation for unmanaged values with possible niche optimization. Weak inherently nullable, redundant weak `?` rejected; strong nonnullable; embedded slot may be empty.
+- Implemented enum syntax is `enum Status : uint8 { Ready = 5, Busy, Done }`. The backing type defaults to `int32`; signed and unsigned 8/16/32/64-bit backing types, explicit and automatic members, range/duplicate checks, first-member defaults, nullable enums, value methods and static methods are supported. `Status.count`, `Status.count()`, `Status.fromInt64(i)`, `Status.tryFromInt64(i)`, `value.name()`, and `value.toInt64()` provide count, checked conversions, optional conversion, name lookup and integer conversion. Invalid checked conversion raises `EnumConversionError`. `for (Status v_status in Status)` visits members in declaration order without allocating.
 - `??`, `??=`, null-aware chains and throw expressions; no postfix force unwrap. Stable nullable local promotion, not weak access promotion. `??=` revalidates after RHS and skips if another coroutine supplied a value.
 - Structs are fixed-size unmanaged inline values: primitive/nullable primitive, enum, flags, nested structs; no dynamic strings, object refs, native handles or recursive inline layout. Value copy, return, capture and cross-isolate copy allowed. No inheritance. Natural alignment, declaration order, padding, target sizeof/alignof; packed layout deferred.
 - Struct methods/constructors supported; mutating methods inferred automatically (supersedes earlier explicit proposal). Direct mutable storage cannot suspend, switch, escape, relocate or be destroyed during access. Nonmutating snapshot methods may suspend. Default initialization and generated fieldwise constructor when no custom constructor; custom constructor cannot suspend/escape.
@@ -222,6 +223,7 @@ A null check never turns a weak pointer into a strong one or a permanently valid
 - Ordinary noncapturing function reference is copyable value, pass/return allowed; bound instance method weak receiver. Dart-like function signature aliases; exact signature/no variance V1, non-suspending function assignable to unrestricted signature. Capturing managed closure cannot be returned.
 - Lexical blocks; strong local lifetime declaring scope; cleanup reverse successful initialization on all exits; suspension retains locals; each loop iteration scope; no explicit early strong destruction V1.
 - if/else, for/while/do while/for-in, break/continue and labeled enclosing loops, early return, short-circuit &&/|| and ternary, bool conditions, no goto. Switch statements/expressions, exhaustive expression and enum, no fallthrough, constant/type/null patterns, simple struct destructuring copies, object binding weak; advanced patterns deferred.
+- Implemented switch spelling is `switch (value) { case pattern: statements; default: statements; }`; expression arms use `case pattern => expression, default => expression`. Patterns are simple constants or enum members, `null`, `is Dog w_dog` runtime class matches, and shallow positional struct patterns such as `Point(v_x, v_y)`. A type binding is weak; destructured fields are independent value copies in declaration order. Switch subjects evaluate once and arms do not fall through. Enum switches without `default` must cover every member (and `null` for nullable enums); switch expressions must be exhaustive, using all enum members, `true`/`false` for bool, or a `default`. Nested, collection/rest and custom-extractor patterns are not implemented.
 - Explicit types or `var` static inference; ownership explicit `strong var`/`weak var`; readonly and const. Typed values default initialized; inferred requires initializer; strong direct construction. No local shadowing within same function, field/parameter name overlap via this; no dynamic/uninitialized variables.
 - Const compile-time values/functions also callable runtime, deterministic local mutation/loops/recursion bounded, struct/string/generic computation, no classes/weak/embed/mutable global/I/O/native/task/isolate/suspend. Compiler limits and checked arithmetic; immutable constants may share. Macros deferred.
 
@@ -243,6 +245,29 @@ A null check never turns a weak pointer into a strong one or a permanently valid
 - Finally on all exits, no suspend/switch or return/break/continue escaping finally. Original exception priority, cancellation higher priority, secondary diagnostics. Mandatory runtime cleanup continues even if user cleanup fails. Bounded cancellation/termination finally budget shared across nested calls; exhaustion skips user cleanup but not mandatory destruction.
 - OOM catchable via bounded allocation-free emergency record; mandatory cleanup no allocation; fatal if emergency exhausted.
 - Unhandled task exception affects task only, retained result/error for repeat awaits, unobserved diagnostics. Weak await nullable if expired before start; cancellation of awaited task catchable distinct from self-cancellation. Multiple waiters; commit irreversible; before commit destruction cancels, after commit result independent. Exact finally ordering still to specify.
+
+### Implemented exception subset
+
+The current compiler supports explicit custom exception values and synchronous control flow:
+
+```vo4
+exception Failure {
+    int64 v_code;
+    string v_message;
+}
+
+try {
+    throw Failure(7, "problem");
+} catch (Failure v_error) {
+    print(v_error.v_code);
+} catch {
+    print("other exception");
+} finally {
+    print("cleanup");
+}
+```
+
+`rethrow;` is valid only inside a catch clause. Exception fields and catch bindings are immutable, and exception values cannot be stored in ordinary locals, fields, parameters, or return values. Custom exceptions propagate across function calls and trigger compiler-managed cleanup before their caller's matching handler runs. Built-in runtime faults and out-of-memory conditions are not catchable; allocating the exception record can itself fail fatally. Cancellation, tasks, retained exception traces, and allocation-free emergency records are not implemented.
 
 ## 10. Coroutines, tasks and atomic blocks
 
@@ -332,18 +357,20 @@ Language source files
 
 ## 16. Implementation roadmap
 
-1. Lexer, parser, AST, minimal C generator and TCC compile/run smoke test.
-2. Primitive types, variables, functions, control flow, checked C lowering and native output through TCC.
-3. Structs, enums, strings.
-4. Classes, single ownership, weak references, embedding.
-5. Automatic destruction, exceptions, memory verification — first major milestone. Basic cleanup must already be present in earlier phases that allocate memory.
-6. Collections, generics, interfaces, inheritance.
-7. Stackful coroutines and atomic blocks.
-8. Isolates and channels.
-9. Async I/O and C interoperability; validate native library linking and shared-library/DLL support on intended targets.
-10. Standard library, build system and developer tooling.
+Status labels describe the current compiler implementation, not the completeness of the design or a release guarantee. The examples and tests under `language_synx_sample/` define the behavior currently exercised.
 
-Each phase must pass relevant tests before advancing. No implementation has started in this design conversation.
+1. **Implemented:** Lexer, parser, AST, C generator and TCC compile/run pipeline.
+2. **Implemented:** Primitive types, variables, functions, control flow, checked lowering and native executable output.
+3. **Partial:** Structs, strings and V1 enums are implemented; flags are not.
+4. **Implemented:** Classes, single ownership, weak references and embedding.
+5. **Partial:** Automatic scope cleanup and allocation-failure behavior have test coverage. Custom exception values, typed/universal catches, rethrow, cleanup during unwinding, and `finally` are implemented; built-in runtime faults and out-of-memory remain uncatchable.
+6. **Partial:** Collections, generics, interfaces, inheritance, and the documented basic switch patterns are implemented. Generic methods, generic inheritance, generic interfaces, and advanced patterns remain unsupported.
+7. **Not implemented:** Stackful coroutines and atomic blocks.
+8. **Not implemented:** Isolates and channels.
+9. **Not implemented:** Async I/O and C interoperability; native library and shared-library/DLL output have not been validated.
+10. **Partial:** A Windows build and test workflow exists. A standard library, package/build system and broader developer tooling remain future work.
+
+Continue to validate each feature with focused tests before expanding the language. This snapshot should be revised as implementation and test coverage change.
 
 ## 17. Open issues and approval gates
 

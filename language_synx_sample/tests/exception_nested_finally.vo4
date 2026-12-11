@@ -1,0 +1,17 @@
+exception Failure {
+    int64 v_code;
+}
+
+void main() {
+    try {
+        try {
+            throw Failure(15);
+        } finally {
+            print("inner finally");
+        }
+    } catch (Failure v_error) {
+        print(v_error.v_code);
+    } finally {
+        print("outer finally");
+    }
+}

@@ -1,0 +1,63 @@
+struct Label {
+    string v_left;
+    string v_right;
+
+    constructor(string v_left, string v_right) {
+        this.v_left = v_left;
+        this.v_right = v_right;
+    }
+
+    void rename(string v_left) { this.v_left = v_left; }
+    string read() { return this.v_left; }
+}
+
+struct Wrapped {
+    Label v_label;
+    string? v_note;
+}
+
+struct Tagged<T : unmanaged> {
+    T v_id;
+    string v_tag;
+}
+
+class Box { Wrapped v_value; }
+
+Wrapped changed(Wrapped v_input) {
+    v_input.v_label.rename(`changed:${9}`);
+    v_input.v_note = null;
+    return v_input;
+}
+
+T identity<T : value>(T v_value) { return v_value; }
+
+void main() {
+    Wrapped v_source = Wrapped(Label(`left:${1}`, `right:${2}`), `note:${3}`);
+    Wrapped v_destination = Wrapped(Label(`old:${4}`, `old:${5}`), null);
+    v_destination = v_source;
+    print(v_destination == v_source);
+    v_destination = v_destination;
+    print(v_destination.v_label.v_right == "right:2");
+
+    Wrapped v_changed = changed(v_destination);
+    print(v_changed.v_label.read() == "changed:9");
+    print(v_source.v_label.read() == "left:1");
+    print(v_destination.v_label.read() == "left:1");
+    print(v_changed.v_note == null && (v_source.v_note ?? "") == "note:3");
+    print(identity(v_source) == v_source);
+
+    Box s_box = new Box();
+    s_box.v_value = v_changed;
+    Box w_box = s_box;
+    Wrapped v_read = w_box?.v_value ?? v_source;
+    print(v_read == v_changed);
+    w_box = null;
+    Wrapped v_default = w_box?.v_value ?? v_source;
+    print(v_default == v_source);
+    print(s_box.v_value == v_changed);
+
+    Tagged<int64> v_tagged = Tagged<int64>(7, `tag:${7}`);
+    Tagged<int64> v_copy = v_tagged;
+    v_copy.v_tag = "other";
+    print(v_tagged.v_tag == "tag:7" && v_copy.v_tag == "other");
+}

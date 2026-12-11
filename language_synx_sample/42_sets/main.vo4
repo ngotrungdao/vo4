@@ -1,0 +1,9 @@
+void main() {
+    Set<string> s_names = new Set<string>();
+    print(s_names.add("Bình"));
+    print(s_names.add("An"));
+    print(s_names.add("Bình"));
+    for (string v_name in s_names) {
+        print(v_name);
+    }
+}

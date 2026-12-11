@@ -173,6 +173,308 @@ static void probe_embedded_map_rollback(void) {
     CHECK(live_count == 0 && !vo_owners);
 }
 
+enum { MODEL_KEY_COUNT = 24, MODEL_STEPS = 768 };
+
+typedef struct {
+    int present;
+    int value;
+} ModelMapValue;
+
+static void check_map_model(VoValueMap *map, const ModelMapValue *model,
+                            const size_t *order, size_t count) {
+    CHECK(map->count == count);
+    for (size_t key = 0; key < MODEL_KEY_COUNT; ++key) {
+        char name[16], value[16];
+        snprintf(name, sizeof(name), "key%u", (unsigned)key);
+        ProbeMapEntry *entry = find_entry(map, name);
+        CHECK((entry != NULL) == model[key].present);
+        if (entry) {
+            snprintf(value, sizeof(value), "%d", model[key].value);
+            CHECK(vo_string_equal(entry->value, vo_string_literal(value)));
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        char name[16];
+        snprintf(name, sizeof(name), "key%u", (unsigned)order[i]);
+        ProbeMapEntry *entry = (ProbeMapEntry *)vo_map_ordered(map)[i];
+        CHECK(entry->header.order == i);
+        CHECK(vo_string_equal(entry->key, vo_string_literal(name)));
+    }
+}
+
+static void probe_colliding_map_model(void) {
+    const VoMapType type = {sizeof(ProbeMapEntry), colliding_hash, same_key, drop_entry};
+    VoOwner owner;
+    VoValueMap *map = vo_map_new_owner(&owner, &type);
+    ModelMapValue model[MODEL_KEY_COUNT] = {{0}};
+    size_t order[MODEL_KEY_COUNT], count = 0;
+    uint32_t random = 0x4ea7213bu;
+    unsigned failed_grows = 0, failed_entries = 0;
+
+    for (unsigned step = 0; step < MODEL_STEPS; ++step) {
+        random = random * 1664525u + 1013904223u;
+        size_t key = (random >> 16) % MODEL_KEY_COUNT;
+        unsigned operation = (random >> 25) % 5;
+        int value = (int)(random & 0xffffu);
+        char name[16], text[16];
+        snprintf(name, sizeof(name), "key%u", (unsigned)key);
+        snprintf(text, sizeof(text), "%d", value);
+
+        if (step % 113 == 112) {
+            vo_map_clear(map);
+            memset(model, 0, sizeof(model));
+            count = 0;
+        } else if (operation <= 2) {
+            ProbeMapEntry staged = staged_entry(name, text);
+            int insert_only = operation == 2;
+            if (!model[key].present) {
+                size_t before = live_count, capacity = map->capacity, used = map->used;
+                VoMapEntry **table = map->table;
+                fail_at = attempts + 1;
+                CHECK(vo_map_put(map, &staged.key, &staged.header, insert_only) == VO_EMBED_NO_MEMORY);
+                CHECK(map->table == table && map->capacity == capacity && map->used == used);
+                CHECK(live_count == before);
+                check_map_model(map, model, order, count);
+                ++failed_entries;
+                if (!capacity || used >= capacity / 2) {
+                    fail_at = attempts + 2;
+                    CHECK(vo_map_put(map, &staged.key, &staged.header, insert_only) == VO_EMBED_NO_MEMORY);
+                    CHECK(map->table == table && map->capacity == capacity && map->used == used);
+                    CHECK(live_count == before);
+                    check_map_model(map, model, order, count);
+                    ++failed_grows;
+                }
+                fail_at = 0;
+            }
+            VoEmbedStatus status = vo_map_put(map, &staged.key, &staged.header, insert_only);
+            if (insert_only && model[key].present) {
+                CHECK(status == VO_EMBED_BOUNDS);
+                drop_entry(&staged.header);
+            } else {
+                CHECK(status == VO_EMBED_OK);
+                if (!model[key].present)
+                    order[count++] = key;
+                model[key] = (ModelMapValue){1, value};
+            }
+        } else if (operation == 3) {
+            VoString needle = vo_string_literal(name);
+            CHECK(vo_map_remove(map, &needle) == model[key].present);
+            if (model[key].present) {
+                size_t i = 0;
+                while (order[i] != key)
+                    ++i;
+                --count;
+                memmove(order + i, order + i + 1, (count - i) * sizeof(*order));
+                model[key].present = 0;
+            }
+        } else {
+            CHECK((find_entry(map, name) != NULL) == model[key].present);
+        }
+        check_map_model(map, model, order, count);
+        CHECK(live_count == 1 + (map->table != NULL) + count * 3);
+    }
+    CHECK(failed_entries > 100 && failed_grows > 10);
+    vo_release_owner();
+    CHECK(live_count == 0 && !vo_owners);
+    printf("PASS %u forced-collision map operations, %u entry allocation failures, and %u growth failures\n",
+           MODEL_STEPS, failed_entries, failed_grows);
+}
+
+typedef struct {
+    VoMapEntry header;
+    int64_t key;
+} ProbeSetEntry;
+
+static int same_set_key(const VoMapEntry *entry, const void *key) {
+    return ((const ProbeSetEntry *)entry)->key == *(const int64_t *)key;
+}
+
+static void drop_set_key(VoMapEntry *entry) {
+    (void)entry;
+}
+
+static VoEmbedStatus copy_set_key(VoValueMap *set, const VoMapEntry *source) {
+    ProbeSetEntry staged = {.key = ((const ProbeSetEntry *)source)->key};
+    uint8_t added;
+    return vo_set_add(set, &staged.key, &staged.header, &added);
+}
+
+static void check_set_order(const VoValueMap *set, const int64_t *expected, size_t count) {
+    CHECK(set->count == count);
+    for (size_t i = 0; i < count; ++i) {
+        const ProbeSetEntry *entry = (const ProbeSetEntry *)vo_map_ordered(set)[i];
+        CHECK(entry->key == expected[i] && entry->header.order == i);
+        CHECK(vo_map_at(set, &expected[i]) == &entry->header);
+    }
+}
+
+static void probe_set_rollback(void) {
+    const VoMapType type = {sizeof(ProbeSetEntry), colliding_hash, same_set_key, drop_set_key,
+                            offsetof(ProbeSetEntry, key), copy_set_key};
+    const int64_t left_order[] = {3, 1, 5, 7};
+    const int64_t right_order[] = {5, 2};
+    const int64_t combined_order[] = {3, 1, 5, 7, 2};
+    VoOwner left_owner, right_owner;
+    VoValueMap *left = vo_map_new_owner(&left_owner, &type);
+    VoValueMap *right = vo_map_new_owner(&right_owner, &type);
+    uint8_t added;
+    for (size_t i = 0; i < 4; ++i) {
+        ProbeSetEntry entry = {.key = left_order[i]};
+        CHECK(vo_set_add(left, &entry.key, &entry.header, &added) == VO_EMBED_OK && added);
+    }
+    for (size_t i = 0; i < 2; ++i) {
+        ProbeSetEntry entry = {.key = right_order[i]};
+        CHECK(vo_set_add(right, &entry.key, &entry.header, &added) == VO_EMBED_OK && added);
+    }
+    ProbeSetEntry duplicate = {.key = 3};
+    unsigned allocation_count = attempts;
+    CHECK(vo_set_add(left, &duplicate.key, &duplicate.header, &added) == VO_EMBED_OK && !added);
+    CHECK(attempts == allocation_count);
+
+    size_t before = live_count;
+    VoMapEntry **left_table = left->table, **right_table = right->table;
+    ProbeSetEntry next = {.key = 2};
+    for (unsigned failure = 1; failure <= 2; ++failure) {
+        fail_at = attempts + failure;
+        CHECK(vo_set_add(left, &next.key, &next.header, &added) == VO_EMBED_NO_MEMORY);
+        CHECK(!added && left->table == left_table && live_count == before);
+        check_set_order(left, left_order, 4);
+    }
+    for (unsigned failure = 2; failure <= 8; ++failure) {
+        fail_at = attempts + failure;
+        CHECK(vo_set_combine(left, right, right, VO_SET_UNION) == VO_EMBED_NO_MEMORY);
+        CHECK(left->table == left_table && right->table == right_table && live_count == before);
+        check_set_order(left, left_order, 4);
+        check_set_order(right, right_order, 2);
+    }
+    fail_at = 0;
+    CHECK(vo_set_combine(left, right, right, VO_SET_UNION) == VO_EMBED_OK);
+    check_set_order(left, left_order, 4);
+    check_set_order(right, combined_order, 5);
+    vo_release_owner();
+    vo_release_owner();
+    CHECK(live_count == 0 && !vo_owners);
+}
+
+static const VoMapType stress_set_type = {
+    sizeof(ProbeSetEntry), colliding_hash, same_set_key, drop_set_key,
+    offsetof(ProbeSetEntry, key), copy_set_key
+};
+
+static void populate_set(VoValueMap *set, const int64_t *values, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t added;
+        ProbeSetEntry entry = {.key = values[i]};
+        CHECK(vo_set_add(set, &entry.key, &entry.header, &added) == VO_EMBED_OK && added);
+    }
+}
+
+static void probe_set_churn(void) {
+    enum { KEY_COUNT = 31, STEPS = 1024 };
+    VoOwner owner;
+    VoValueMap *set = vo_map_new_owner(&owner, &stress_set_type);
+    int64_t order[KEY_COUNT];
+    uint8_t present[KEY_COUNT] = {0};
+    size_t count = 0, duplicates = 0, reinsertions = 0;
+    uint8_t seen[KEY_COUNT] = {0};
+    uint32_t random = 0x813fd4e1u;
+    for (unsigned step = 0; step < STEPS; ++step) {
+        random = random * 1664525u + 1013904223u;
+        int64_t key = (random >> 16) % KEY_COUNT;
+        if (step % 131 == 130) {
+            vo_map_clear(set);
+            memset(present, 0, sizeof(present));
+            count = 0;
+        } else if ((random >> 9) % 3 != 0) {
+            ProbeSetEntry entry = {.key = key};
+            uint8_t added;
+            unsigned allocations_before = attempts;
+            CHECK(vo_set_add(set, &entry.key, &entry.header, &added) == VO_EMBED_OK);
+            CHECK(added == !present[key]);
+            if (added) {
+                order[count++] = key;
+                present[key] = 1;
+                if (seen[key])
+                    ++reinsertions;
+                seen[key] = 1;
+            } else {
+                CHECK(attempts == allocations_before);
+                ++duplicates;
+            }
+        } else {
+            CHECK(vo_map_remove(set, &key) == present[key]);
+            if (present[key]) {
+                size_t index = 0;
+                while (order[index] != key)
+                    ++index;
+                --count;
+                memmove(order + index, order + index + 1, (count - index) * sizeof(*order));
+                present[key] = 0;
+            }
+        }
+        check_set_order(set, order, count);
+        for (int64_t candidate = 0; candidate < KEY_COUNT; ++candidate)
+            CHECK((vo_map_at(set, &candidate) != NULL) == present[candidate]);
+        CHECK(live_count == 1 + (set->table != NULL) + count);
+    }
+    CHECK(duplicates > 100 && reinsertions > 100);
+    vo_release_owner();
+    CHECK(live_count == 0 && !vo_owners);
+}
+
+static unsigned probe_set_alias_failure(VoSetOperation operation, int alias_left,
+                                         const int64_t *expected, size_t expected_count) {
+    const int64_t left_values[] = {9, 1, 7, 3, 11, 5, 13, 15, 17, 19, 21};
+    const int64_t right_values[] = {1, 3, 5, 9, 13, 19, 2, 4};
+    const size_t left_count = sizeof(left_values) / sizeof(*left_values);
+    const size_t right_count = sizeof(right_values) / sizeof(*right_values);
+    VoOwner left_owner, right_owner;
+    VoValueMap *left = vo_map_new_owner(&left_owner, &stress_set_type);
+    VoValueMap *right = vo_map_new_owner(&right_owner, &stress_set_type);
+    VoValueMap *destination = alias_left ? left : right;
+    populate_set(left, left_values, left_count);
+    populate_set(right, right_values, right_count);
+    size_t before = live_count;
+    VoMapEntry **left_table = left->table, **right_table = right->table;
+
+    /* The temporary owner is the first allocation. The VO4 tests inject failure there. */
+    unsigned allocations = 2 + (unsigned)expected_count;
+    for (size_t boundary = 4; boundary < expected_count; boundary *= 2)
+        ++allocations;
+    for (unsigned failure = 2; failure <= allocations; ++failure) {
+        fail_at = attempts + failure;
+        CHECK(vo_set_combine(left, right, destination, operation) == VO_EMBED_NO_MEMORY);
+        CHECK(left->table == left_table && right->table == right_table && live_count == before);
+        check_set_order(left, left_values, left_count);
+        check_set_order(right, right_values, right_count);
+    }
+    fail_at = 0;
+    CHECK(vo_set_combine(left, right, destination, operation) == VO_EMBED_OK);
+    check_set_order(destination, expected, expected_count);
+    if (alias_left)
+        check_set_order(right, right_values, right_count);
+    else
+        check_set_order(left, left_values, left_count);
+    vo_release_owner();
+    vo_release_owner();
+    CHECK(live_count == 0 && !vo_owners);
+    return allocations - 1;
+}
+
+static void probe_set_stress(void) {
+    const int64_t union_order[] = {9, 1, 7, 3, 11, 5, 13, 15, 17, 19, 21, 2, 4};
+    const int64_t intersection_order[] = {9, 1, 3, 5, 13, 19};
+    const int64_t difference_order[] = {7, 11, 15, 17, 21};
+    unsigned failures = 0;
+    probe_set_churn();
+    for (int alias_left = 0; alias_left <= 1; ++alias_left) {
+        failures += probe_set_alias_failure(VO_SET_UNION, alias_left, union_order, 13);
+        failures += probe_set_alias_failure(VO_SET_INTERSECTION, alias_left, intersection_order, 6);
+        failures += probe_set_alias_failure(VO_SET_DIFFERENCE, alias_left, difference_order, 5);
+    }
+    printf("PASS 1024 forced-collision set operations and %u aliased set-operation allocation failures\n", failures);
+}
+
 static int probe_value_map(void) {
     const VoMapType type = {sizeof(ProbeMapEntry), colliding_hash, same_key, drop_entry};
     VoOwner owner;
@@ -227,6 +529,9 @@ static int probe_value_map(void) {
     CHECK(live_count == 0 && !vo_owners);
     probe_weak_map_expiration();
     probe_embedded_map_rollback();
+    probe_colliding_map_model();
+    probe_set_rollback();
+    probe_set_stress();
     return 0;
 }
 

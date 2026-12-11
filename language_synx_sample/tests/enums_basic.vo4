@@ -1,0 +1,70 @@
+enum Status : uint8 {
+    Ready = 5,
+    Busy = 7,
+    Done
+
+    int64 numericValue() {
+        return this.toInt64();
+    }
+
+    static int64 marker() {
+        return 42;
+    }
+}
+
+enum WideSigned : int64 {
+    Minimum = -9223372036854775808,
+    Maximum = 9223372036854775807
+}
+
+enum WideUnsigned : uint64 {
+    Maximum = 18446744073709551615
+}
+
+struct StatusBox {
+    Status v_status;
+}
+
+class StatusHolder {
+    Status v_status;
+    StatusBox v_box;
+}
+
+void main() {
+    Status v_default;
+    StatusBox v_box;
+    StatusHolder s_holder = new StatusHolder();
+    Status v_busy = Status.Busy;
+    print(v_box.v_status == Status.Ready);
+    print(s_holder.v_status == Status.Ready);
+    print(s_holder.v_box.v_status == Status.Ready);
+    print(v_default == Status.Ready);
+    print(v_busy == Status.Busy);
+    print(v_busy != Status.Done);
+    print(WideSigned.Minimum.name() == "Minimum");
+    print(WideUnsigned.Maximum.name() == "Maximum");
+    print(Status.count);
+    print(Status.count());
+    print(Status.fromInt64(7) == Status.Busy);
+    Status? v_invalid = Status.tryFromInt64(6);
+    print(v_invalid == null);
+    print(Status.Ready.name());
+    print(Status.Done.numericValue());
+    print(Status.marker());
+    Map<Status, string> s_statuses = new Map<Status, string>();
+    s_statuses.insert(Status.Busy, "busy");
+    print(s_statuses[Status.Busy] == "busy");
+    Set<Status> s_seen = new Set<Status>();
+    print(s_seen.add(Status.Done) && s_seen.contains(Status.Done));
+    try {
+        Status.fromInt64(6);
+        print("unreachable");
+    } catch (EnumConversionError v_error) {
+        print("caught conversion");
+    }
+    string v_order = "";
+    for (Status v_status in Status) {
+        v_order = v_order + v_status.name();
+    }
+    print(v_order == "ReadyBusyDone");
+}

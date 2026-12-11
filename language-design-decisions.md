@@ -67,7 +67,7 @@ If any other historical rule conflicts with this section, this section wins; do 
 
 ## 2. Initial language design and syntax
 
-The language is a statically typed, Dart-like, native-compiled language that translates to C and uses TCC. It combines function-scoped single ownership, dynamic embedding, weak object references, unmanaged value structs, isolates and stackful coroutines. Ordinary functions can suspend without async coloring. Explicit async blocks launch tasks. No user destructors or ownership transfer.
+The language is a statically typed, Dart-like, native-compiled language that translates to C and uses TCC. It combines function-scoped single ownership, dynamic embedding, weak object references, inline value structs, isolates and stackful coroutines. Ordinary functions can suspend without async coloring. Explicit async blocks launch tasks. No user destructors or ownership transfer.
 
 ```dart
 class Person {
@@ -118,7 +118,7 @@ The implemented constructor syntax is documented in §4. Collection, module, FFI
 
 * Every managed object has exactly one logical owner. A root has exactly one strong pointer, declared in a function-local lexical scope. An embedded child is owned by its parent, without a separate user-visible strong pointer. No strong parameters, returns, class properties, static properties, or global variables. The runtime-owned main isolate is an internal implementation detail, not an exception permitting user-declared global strong pointers.
 
-* Strong binding is permanent; no copy, move, reassignment, transfer, adoption or reparenting. Fresh construction occurs directly in the intended owner. All class object-reference properties are weak or explicitly embedded; strong fields are prohibited. Value properties (e.g. int, string, unmanaged struct) remain allowed. An embedded property is an ownership slot, not a transferable strong pointer.
+* Strong binding is permanent; no copy, move, reassignment, transfer, adoption or reparenting. Fresh construction occurs directly in the intended owner. All class object-reference properties are weak or explicitly embedded; strong fields are prohibited. Value properties (e.g. int, string, struct) remain allowed. An embedded property is an ownership slot, not a transferable strong pointer.
 
 * Dynamic embedding uses separately allocated stable identities, not inline class storage. Explicit creation prevents eager recursive allocation. Removal destroys the embedded object; parent destruction destroys its descendants. Ownership is a tree and cannot form cycles.
 
@@ -267,7 +267,9 @@ Weak handles stay within their owning isolate. Across a potentially invalidating
 
 * `??`, `??=`, null-aware chains and throw expressions; no postfix force unwrap. Stable nullable local promotion, not weak access promotion. `??=` revalidates after RHS and skips if another coroutine supplied a value.
 
-* Structs are fixed-size unmanaged inline values: primitive/nullable primitive, enum, flags, nested structs; no dynamic strings, object refs, native handles or recursive inline layout. Value copy, return, capture and cross-isolate copy allowed. No inheritance. Natural alignment, declaration order, padding, target sizeof/alignof; packed layout deferred.
+* Structs are fixed-size inline values. Fields can be primitives, strings, their supported nullable forms, enums, flags, and nested structs. Object references, native handles, and recursive inline layouts remain prohibited. Structs use natural target alignment and declaration-order layout. Inheritance and packed layout remain outside the current syntax.
+
+* A struct with a string field, including one in a nested struct, uses compiler-generated copying and cleanup. Copying prepares the complete replacement before releasing any part of the destination. Failure drops the partial copy and preserves both operands before unwinding. Ordinary function parameters and returns preserve value semantics. The existing cross-isolate rules continue to require eligible unmanaged structs.
 
 * Struct methods/constructors supported; mutating methods inferred automatically (supersedes earlier explicit proposal). Direct mutable storage cannot suspend, switch, escape, relocate or be destroyed during access. Nonmutating snapshot methods may suspend. Default initialization and generated fieldwise constructor when no custom constructor; custom constructor cannot suspend/escape.
 
@@ -341,6 +343,8 @@ Map `for ... in` supports a key binding alone or a key and value binding togethe
 
 * Sets same key rules and insertion order, add bool, fail-fast. Set operations use caller-provided results and alias-safe temporary before commit.
 
+The compiler represents `Set<T>` as a key-only table on the map runtime. It uses the same key copying, equality, hashing, probing, and insertion order. Union, intersection, and difference build a temporary set registered for automatic cleanup. On success, the runtime transfers its storage into the existing destination object. A failed allocation releases the temporary set and preserves both inputs and the destination, including when the destination aliases an input.
+
 * Binary Array<byte>/List<byte> contiguous, explicit endian, safe unaligned access, validate entire range before writes, no partial write/raw pointer, snapshot cross-isolate.
 
 ## 7. Functions, closures and control flow
@@ -372,6 +376,14 @@ Map `for ... in` supports a key binding alone or a key and value binding togethe
 * Directory modules, explicit declarations, multiple files, package manifests TOML, qualified/alias/selective imports, no wildcard injection or circular module imports, mutual classes within module allowed, no transitive expose, explicit dependencies, incremental build. Imports do not initialize statics. File extension/resolution details pending.
 
 * Generic class/struct/function/interface/method, multiple parameters, monomorphization, no mandatory boxing/runtime specialization. Specialized ownership validation/cleanup, equivalent code sharing, reject unbounded specialization recursion.
+
+* The current compiler supports top-level generic value functions such as `T identity<T : value>(T v_input)`. Calls can supply a full type tuple explicitly with `identity<string>("Bình")` or infer it with `identity("Bình")`. Inference uses argument types and expected result types under the current overload rules and rejects missing or conflicting type information. Both forms use the same concrete specialization and cleanup rules, including allocation-failure unwinding for strings. See the generic-functions section of [syntax_design_decision.md](syntax_design_decision.md) for the implemented syntax and scope.
+
+* Generic functions also support `T : object` in weak parameters such as `T w_item`. Explicit calls supply a class, and inferred calls use the argument's static class even after its weak target expires. Specializations use the ordinary weak-call cleanup rules.
+
+* Concrete generic classes support explicit `object` type arguments, embedded fields such as `T e_item`, and weak fields such as `T w_item`. The compiler specializes `new T(...)` against the concrete child constructor. Embedded ownership, weak expiration and handle release, and rollback on constructor or allocation failure follow the ordinary class rules.
+
+* Generic structs support `T : unmanaged` with explicit type arguments. Strings and structs containing string fields cannot satisfy that constraint. An explicitly declared string field makes its containing specialization managed while its type arguments still satisfy `unmanaged`. The ordinary ban on object-reference fields applies to every specialization.
 
 * Built-in constraints value/unmanaged/object/hashable/message/numeric/integer plus interface/base/multiple constraints; explicit ownership, no bypass of struct rules; user structural constraints deferred. Inference from args/expected result, ambiguity error; invariant all generics, variance deferred, individual weak upcast allowed, no automatic collection conversion. ABI and exact ownership-qualified syntax pending.
 

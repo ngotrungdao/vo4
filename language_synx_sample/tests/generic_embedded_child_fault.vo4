@@ -1,0 +1,25 @@
+class Good {
+    string v_text;
+    constructor() { this.v_text = `good:${7}`; }
+}
+class Broken {
+    string v_text;
+    constructor() {
+        this.v_text = `broken:${9}`;
+        int64 v_zero;
+        int64 v_error = 5 : v_zero;
+    }
+}
+class Owner<A : object, B : object> {
+    A e_first;
+    B e_second;
+    string v_text;
+
+    constructor() {
+        this.v_text = `owner:${3}`;
+        this.e_first = new A();
+        this.e_second = new B();
+    }
+}
+
+void main() { Owner<Good, Broken> s_owner = new Owner<Good, Broken>(); }

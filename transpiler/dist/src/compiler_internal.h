@@ -2,10 +2,12 @@
 #define VO4_INTERNAL_H
 
 #include <stdio.h>
+#include <stdint.h>
 
 typedef enum { END, NAME, NUMBER, STRING, TEMPLATE, SYMBOL } Kind;
 typedef struct Module Module;
 typedef struct SourceUnit SourceUnit;
+typedef struct GenericTypeUse GenericTypeUse;
 typedef struct {
     Kind kind;
     const char *text;
@@ -13,6 +15,7 @@ typedef struct {
     const char *path;
     SourceUnit *unit;
     Module *qualified;
+    GenericTypeUse *generic_type;
 } Token;
 typedef struct ImportSelection {
     Token name;
@@ -37,18 +40,32 @@ struct SourceUnit {
     ModuleImport *imports;
     SourceUnit *next;
 };
+typedef struct TypeParameter TypeParameter;
+typedef struct TypeArgument TypeArgument;
 typedef struct {
     const char *rest;
     Token token;
     int line;
     const char *path;
     SourceUnit *unit;
+    TypeParameter *type_parameters;
+    TypeArgument *type_arguments;
+    unsigned interpolation_depth, type_depth;
+    int generic_class_body;
+    int generic_signature_probe;
 } Parser;
-typedef enum {
+typedef int Type;
+enum {
     INVALID, VOID, INTEGER, FLOAT, FLOAT32, BOOL, TEXT,
     NULL_INTEGER, NULL_FLOAT, NULL_FLOAT32, NULL_BOOL, NULL_TEXT,
     OBJECT, WEAK, EMBEDDED, FIRST_STRUCT
-} Type;
+};
+struct TypeArgument {
+    Type type;
+    TypeArgument *next;
+    struct Class *class_type;
+    Token unresolved_name;
+};
 typedef struct {
     const char *name;
     const char *runtime;
@@ -59,6 +76,7 @@ enum { LIST_NONE, LIST_EMBED, LIST_WEAK, LIST_VALUE_BASE };
 /* Managed type tags are zero for classes, positive for lists, and negative for maps. */
 typedef struct MapType {
     int id;
+    /* A void value denotes a key-only Set. Map values cannot be void. */
     Type key, value;
     Token declaration;
     Token referent_name;
@@ -69,17 +87,39 @@ extern MapType *map_types;
 int intern_map_type(Token declaration, Type key, Type value, Token referent);
 MapType *map_type(int id);
 int map_key_supported(Type type);
-typedef enum { LITERAL, VARIABLE, CALL, NEGATE, BINARY, FIELD, NEW_OBJECT, INDEX, METHOD } ExpressionKind;
+typedef enum {
+    LITERAL, VARIABLE, CALL, NEGATE, BINARY, FIELD, NEW_OBJECT, INDEX, METHOD, SWITCH_EXPRESSION
+} ExpressionKind;
+typedef enum { SWITCH_CONSTANT, SWITCH_NULL, SWITCH_TYPE, SWITCH_STRUCT, SWITCH_DEFAULT } SwitchPatternKind;
+typedef struct SwitchBinding {
+    Token name;
+    struct SwitchBinding *next;
+} SwitchBinding;
+typedef struct SwitchPattern {
+    SwitchPatternKind kind;
+    struct Expression *constant;
+    Token type_name, binding;
+    SwitchBinding *bindings;
+} SwitchPattern;
+typedef struct SwitchArm {
+    SwitchPattern *pattern;
+    struct Statement *body;
+    struct Expression *result;
+    struct SwitchArm *next;
+} SwitchArm;
 typedef struct Expression {
     ExpressionKind kind;
     Token token;
     struct Expression *left, *right, *arguments, *next;
     const char *argument_label;
-    const char *named_source;
-    int named_line;
+    struct Expression *named_value;
+    const char *interpolation_end;
+    SwitchArm *switch_arms;
+    TypeArgument *type_arguments;
+    struct Function *specialization;
+    struct Expression *next_generic_call;
     int weak_access;
     int list_type;
-    int template_scanned;
 } Expression;
 typedef struct Binding {
     const char *name;
@@ -91,19 +131,36 @@ typedef struct Binding {
     int list_type;
     int protected_member;
     int named_parameter;
+    int exception_value;
+    unsigned type_parameter;
 } Binding;
 typedef struct StructType {
     Token name;
     Token external_use;
     Type type;
     int defined, ordered;
+    int managed;
+    int exception_type;
+    int enum_type;
+    int enum_backing;
+    Token unmanaged_use;
     int exported;
     Module *module;
     Binding *fields;
+    struct EnumMember *enum_members;
     struct Function *methods, *constructor;
     struct StructType *next;
     struct StructType *layout_next;
 } StructType;
+typedef enum {
+    ENUM_I8, ENUM_I16, ENUM_I32, ENUM_I64,
+    ENUM_U8, ENUM_U16, ENUM_U32, ENUM_U64
+} EnumBacking;
+typedef struct EnumMember {
+    Token name;
+    uint64_t value;
+    struct EnumMember *next;
+} EnumMember;
 typedef struct InterfaceLink {
     Token name;
     struct Class *type;
@@ -115,6 +172,7 @@ typedef struct Class {
     struct Class *base;
     int ordered;
     int abstract_class, interface_type;
+    int generic_instance;
     int exported;
     InterfaceLink *interfaces;
     Binding *fields;
@@ -122,7 +180,16 @@ typedef struct Class {
     struct Function *constructor;
     struct Class *next;
 } Class;
-typedef enum { DECLARE, ASSIGN, RETURN, INVOKE, IF, WHILE, FOR_IN, BREAK, CONTINUE, BLOCK, OWN, OBSERVE, SUPER } StatementKind;
+typedef enum {
+    DECLARE, ASSIGN, RETURN, INVOKE, IF, WHILE, FOR_IN, BREAK, CONTINUE, BLOCK, SWITCH,
+    OWN, OBSERVE, SUPER, TRY, THROW, RETHROW
+} StatementKind;
+typedef struct CatchClause {
+    Token type_name, binding;
+    int catch_all;
+    struct Statement *body;
+    struct CatchClause *next;
+} CatchClause;
 typedef struct Statement {
     StatementKind kind;
     Token token;
@@ -134,6 +201,9 @@ typedef struct Statement {
     Type iteration_type;
     int list_type, list_constructor;
     struct Statement *body, *alternative, *next;
+    SwitchArm *switch_arms;
+    CatchClause *catches;
+    struct Statement *finally_body;
 } Statement;
 typedef struct Function {
     Token name;
@@ -147,15 +217,21 @@ typedef struct Function {
     int declares_virtual;
     int declares_override;
     int abstract_method;
+    int static_method;
     int exported;
+    unsigned specialization_id;
     struct Function *virtual_root;
     struct Function *next;
 } Function;
+typedef struct GenericSignature {
+    Function function;
+    unsigned type_count, result_parameter;
+} GenericSignature;
 typedef struct {
     const char *code;
     Type type;
     const char *present;
-    int owned_text;
+    int owned;
     int known_present;
 } Value;
 
@@ -189,6 +265,7 @@ const char *type_name(Type type);
 StructType *find_struct(Token name);
 StructType *struct_for_type(Type type);
 StructType *intern_struct(Token name);
+EnumMember *find_enum_member(StructType *enumeration, const char *name);
 Type nullable_type(Type type);
 Type base_value_type(Type type);
 int has_nullable_storage(Type type);
@@ -202,6 +279,7 @@ unsigned parameter_count(Function *function);
 Function *find_method(Class *owner, const char *name);
 Function *resolve_method(Expression *e, Binding *receiver);
 Function *resolve_struct_method(Expression *e, StructType *structure);
+Function *resolve_enum_static_method(Expression *e, StructType *enumeration);
 Class *find_class(Token name);
 Binding *resolve_field(Expression *e);
 Class *require_class(Token name);
@@ -216,6 +294,23 @@ Type hint(Expression *e);
 const StringOperation *string_operation(Token method);
 int has_fractional_literal(Expression *e);
 void validate_functions(int require_main);
+void reset_generics(void);
+void specialize_functions(void);
+Function *specialize_call(Expression *call, TypeArgument *arguments);
+GenericSignature *generic_signature(Token name);
+int has_generic_functions(void);
+Function *infer_generic_call(Expression *call, Type expected, int required);
+void validate_specialization_types(void);
+FILE *open_function_output(void);
+int generic_function_export(Token name);
+int generic_class_export(Token name);
+int generic_struct_export(Token name);
+void validate_generic_struct_names(void);
+StructType *intern_generic_struct(GenericTypeUse *use);
+StructType *resolve_generic_struct(GenericTypeUse *use);
+void validate_late_generic_structs(void);
+Class *resolve_generic_class(GenericTypeUse *use);
+void validate_late_generic_classes(void);
 void validate_selective_imports(SourceUnit *units);
 
 void emit_program(FILE *destination);

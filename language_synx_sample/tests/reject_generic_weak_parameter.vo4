@@ -1,0 +1,3 @@
+class Note {}
+T project<T : value>(Note w_note, T v_input) { return v_input; }
+void main() { project<int64>(null, 1); }

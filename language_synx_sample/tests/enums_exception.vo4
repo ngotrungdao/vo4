@@ -1,0 +1,16 @@
+enum Status : uint8 {
+    Ready = 5,
+    Busy = 7
+}
+
+exception StatusFailure {
+    Status v_status;
+}
+
+void main() {
+    try {
+        throw StatusFailure(Status.Busy);
+    } catch (StatusFailure v_error) {
+        print(v_error.v_status == Status.Busy);
+    }
+}

@@ -99,6 +99,7 @@ void advance(Parser *p) {
             fail("unterminated string");
         s++;
     } else if ((strchr("=!<>", *s) && s[1] == '=') ||
+               (*s == '=' && s[1] == '>') ||
                (*s == '?' && (s[1] == '.' || s[1] == '?')) ||
                (*s == '&' && s[1] == '&') || (*s == '|' && s[1] == '|')) {
         kind = SYMBOL;

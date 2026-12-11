@@ -1,0 +1,5 @@
+struct Pair<T : unmanaged> { T v_item; }
+void main() {
+    Pair<bool> v_first;
+    Pair<int64> v_second = v_first;
+}

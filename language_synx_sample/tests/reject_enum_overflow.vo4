@@ -1,0 +1,5 @@
+enum Small : uint8 {
+    TooLarge = 256
+}
+
+void main() {}

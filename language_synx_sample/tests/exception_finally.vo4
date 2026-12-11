@@ -1,0 +1,30 @@
+exception Failure {
+    int64 v_code;
+}
+
+void return_from_try() {
+    try {
+        print("return body");
+        return;
+    } finally {
+        print("return finally");
+    }
+}
+
+void main() {
+    try {
+        print("normal body");
+    } finally {
+        print("normal finally");
+    }
+
+    return_from_try();
+
+    try {
+        throw Failure(4);
+    } catch (Failure v_error) {
+        print(v_error.v_code);
+    } finally {
+        print("exception finally");
+    }
+}

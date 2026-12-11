@@ -1,0 +1,13 @@
+class Note {}
+
+void abort_call<T : object>(T w_item, string v_input) {
+    string v_copy = `${v_input}:${w_item != null}`;
+    int64 v_zero;
+    int64 v_invalid = 1 : v_zero;
+}
+
+void main() {
+    Note s_note = new Note();
+    string v_input = `note:${7}`;
+    abort_call(s_note, v_input);
+}

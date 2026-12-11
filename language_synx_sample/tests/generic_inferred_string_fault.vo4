@@ -1,0 +1,17 @@
+T downstream<T : value>(T v_in, string v_extra) {
+    T v_copy = v_in;
+    string v_local = `${v_extra}/${v_extra}`;
+    int64 v_zero;
+    int64 v_fail = 1 : v_zero;
+    return v_copy;
+}
+
+T upstream<T : value>(T v_in) {
+    string v_extra = `extra:${83}`;
+    return downstream(v_in, v_extra);
+}
+
+void main() {
+    string v_caller = `caller:${19}`;
+    upstream(v_caller);
+}

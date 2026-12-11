@@ -1,0 +1,14 @@
+void main() {
+    int64 v_step;
+    while (v_step < 2) {
+        v_step = v_step + 1;
+        if (v_step == 1) {
+            Text v_flat = Text(`flat:${1}`);
+            Nested v_nested = Nested(Text(`inner:${2}`), `note:${3}`);
+            continue;
+        }
+        // Check during the next iteration, before the loop itself exits.
+        Checkpoint s_checkpoint = new Checkpoint();
+        print(v_step == 2);
+    }
+}

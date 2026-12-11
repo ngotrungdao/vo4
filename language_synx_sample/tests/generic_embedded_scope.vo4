@@ -1,0 +1,17 @@
+class Note {}
+class Owner<T : object> {
+    T e_note;
+    constructor() { this.e_note = new T(); }
+}
+
+void main() {
+    {
+        Note w_note;
+        {
+            Owner<Note> s_owner = new Owner<Note>();
+            w_note = s_owner.e_note;
+        }
+        print(w_note == null);
+    }
+    Note s_next = new Note();
+}

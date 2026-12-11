@@ -1,0 +1,19 @@
+exception Failure {
+    int64 v_code;
+    string v_message;
+}
+
+void raise_failure() {
+    throw Failure(7, "problem");
+}
+
+void main() {
+    try {
+        raise_failure();
+    } catch (Failure v_error) {
+        print(v_error.v_code);
+        print(v_error.v_message);
+    } finally {
+        print("finally");
+    }
+}

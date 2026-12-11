@@ -1,0 +1,9 @@
+enum State {
+    Ready
+
+    static int64 count() {
+        return 1;
+    }
+}
+
+void main() {}

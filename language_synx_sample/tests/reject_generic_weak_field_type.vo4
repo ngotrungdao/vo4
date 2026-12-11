@@ -1,0 +1,9 @@
+class Note {}
+class Other {}
+class Observer<T : object> { T w_item; }
+
+void main() {
+    Observer<Note> s_observer = new Observer<Note>();
+    Other s_other = new Other();
+    s_observer.w_item = s_other;
+}

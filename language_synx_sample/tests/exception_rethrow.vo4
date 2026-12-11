@@ -1,0 +1,21 @@
+exception Failure {
+    int64 v_code;
+}
+
+void relay() {
+    try {
+        throw Failure(12);
+    } catch (Failure v_error) {
+        rethrow;
+    }
+}
+
+void main() {
+    try {
+        relay();
+    } catch (Failure v_error) {
+        print(v_error.v_code);
+    } catch {
+        print("unexpected");
+    }
+}

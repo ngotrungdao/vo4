@@ -1,0 +1,17 @@
+class Note {}
+
+exception Failure {
+    int64 v_code;
+}
+
+void main() {
+    Note w_observed;
+    try {
+        Note s_note = new Note();
+        w_observed = s_note;
+        throw Failure(9);
+    } catch (Failure v_error) {
+        print(v_error.v_code);
+    }
+    print(w_observed == null);
+}

@@ -1,0 +1,14 @@
+class Note {}
+class Observer<T : object> { T w_item; }
+
+void main() {
+    {
+        Observer<Note> s_observer = new Observer<Note>();
+        {
+            Note s_note = new Note();
+            s_observer.w_item = s_note;
+        }
+        print(s_observer.w_item == null);
+    }
+    Note s_next = new Note();
+}

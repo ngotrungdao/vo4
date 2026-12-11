@@ -1,0 +1,15 @@
+class Leaf {
+    string v_text;
+    constructor() { this.v_text = `leaf:${11}`; }
+}
+class Owner<T : object> {
+    T e_payload;
+    constructor() {
+        this.e_payload = new T();
+        string v_local = `owner:${17}`;
+        int64 v_zero;
+        int64 v_error = 2 : v_zero;
+    }
+}
+
+void main() { Owner<Leaf> s_owner = new Owner<Leaf>(); }

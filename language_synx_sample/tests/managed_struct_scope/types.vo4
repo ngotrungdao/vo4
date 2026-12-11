@@ -1,0 +1,6 @@
+struct Text { string v_text; }
+struct Nested {
+    Text v_inner;
+    string? v_note;
+}
+class Checkpoint {}

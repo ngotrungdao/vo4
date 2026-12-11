@@ -1,0 +1,33 @@
+string keys(Set<string> w_set) {
+    string v_keys = "";
+    for (string v_key in w_set) {
+        v_keys = v_keys + "|" + v_key;
+    }
+    return v_keys;
+}
+
+void exercise(bool v_alias_left) {
+    Set<string> s_left = new Set<string>();
+    Set<string> s_right = new Set<string>();
+    s_left.add("left:" + "one");
+    s_left.add("common:" + "two");
+    s_left.add("common:" + "one");
+    s_right.add("common:" + "one");
+    s_right.add("right:" + "one");
+    s_right.add("common:" + "two");
+
+    Set<string> w_destination = s_right;
+    if (v_alias_left) { w_destination = s_left; }
+    s_left.intersection(s_right, w_destination);
+    print(keys(w_destination) == "|common:two|common:one");
+    if (v_alias_left) {
+        print(keys(s_right) == "|common:one|right:one|common:two");
+    } else {
+        print(keys(s_left) == "|left:one|common:two|common:one");
+    }
+}
+
+void main() {
+    exercise(true);
+    exercise(false);
+}

@@ -1,0 +1,9 @@
+class Note {}
+
+void main() {
+    try {
+        print("unused");
+    } catch (Note v_note) {
+        print("unreachable");
+    }
+}

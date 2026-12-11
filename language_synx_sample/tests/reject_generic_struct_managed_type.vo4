@@ -1,0 +1,3 @@
+struct Label { string v_text; }
+struct Pair<T : unmanaged> { T v_item; }
+void main() { Pair<Label> v_pair; }

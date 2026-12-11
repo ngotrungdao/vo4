@@ -1,0 +1,17 @@
+class Note { int64 v_value; }
+
+int64 read_or_default<T : object>(T w_note) {
+    return w_note?.v_value ?? -1;
+}
+
+void main() {
+    Note w_saved;
+    {
+        Note s_note = new Note();
+        s_note.v_value = 42;
+        w_saved = s_note;
+        print(read_or_default(w_saved));
+    }
+    print(read_or_default(w_saved));
+    print(read_or_default<Note>(null));
+}

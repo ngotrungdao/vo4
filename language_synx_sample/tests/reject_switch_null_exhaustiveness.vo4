@@ -1,0 +1,13 @@
+enum State {
+    Ready,
+    Busy
+}
+
+int64 select(State? v_state) {
+    return switch (v_state) {
+        case State.Ready => 1,
+        case State.Busy => 2
+    };
+}
+
+void main() {}

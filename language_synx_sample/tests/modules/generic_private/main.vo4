@@ -1,0 +1,4 @@
+module generic_private;
+import generic_library as lib;
+
+void main() { lib._copy<int64>(9); }

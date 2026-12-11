@@ -1,0 +1,12 @@
+struct Note {
+    string v_title;
+}
+
+void main() {
+    Note v_original = Note(`Title ${42}`);
+    Note v_copy = v_original;
+    v_copy.v_title = "Revised";
+
+    print(v_original.v_title);
+    print(v_copy.v_title);
+}

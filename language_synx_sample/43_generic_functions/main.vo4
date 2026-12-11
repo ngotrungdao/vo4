@@ -1,0 +1,10 @@
+T identity<T : value>(T v_input) {
+    T v_copy = v_input;
+    return v_copy;
+}
+
+void main() {
+    print(identity<int64>(42));
+    string v_name = "Bình";
+    print(identity(`Xin chào, ${v_name}!`));
+}

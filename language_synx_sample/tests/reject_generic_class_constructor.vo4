@@ -1,0 +1,4 @@
+class Note {}
+class Other {}
+class Owner<T : object> { T e_note; }
+void main() { Owner<Note> s_owner = new Owner<Other>(); }

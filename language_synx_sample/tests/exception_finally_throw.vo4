@@ -1,0 +1,15 @@
+exception Failure {
+    int64 v_code;
+}
+
+void main() {
+    try {
+        try {
+            throw Failure(1);
+        } finally {
+            throw Failure(2);
+        }
+    } catch (Failure v_error) {
+        print(v_error.v_code);
+    }
+}

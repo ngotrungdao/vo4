@@ -1,0 +1,2 @@
+class Owner<T : object> { T e_note; }
+void main() { Owner<int64> s_owner = new Owner<int64>(); }
