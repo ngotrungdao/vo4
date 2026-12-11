@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #ifdef COMPILER_PROBE
 #include <process.h>
@@ -9,7 +10,12 @@
 #endif
 
 static void *live[2048];
+static size_t live_sizes[2048];
 static size_t live_count;
+static size_t live_bytes;
+static size_t peak_live_bytes;
+static size_t total_allocations;
+static size_t total_frees;
 static unsigned attempts;
 static unsigned fail_at;
 #ifdef COLLECTION_CLEANUP_PROBE
@@ -23,13 +29,22 @@ static void check_collection_replacement_failure(void);
 static int scope_checkpoint_seen;
 #endif
 
-static void *track(void *pointer) {
+static void *track(void *pointer, size_t size) {
     if (!pointer)
         return NULL;
+    if (size > SIZE_MAX - live_bytes) {
+        fputs("allocation accounting overflow\n", stderr);
+        probe_exit(96);
+    }
     for (size_t i = 0; i < sizeof(live) / sizeof(live[0]); i++) {
         if (!live[i]) {
             live[i] = pointer;
+            live_sizes[i] = size;
             ++live_count;
+            live_bytes += size;
+            ++total_allocations;
+            if (live_bytes > peak_live_bytes)
+                peak_live_bytes = live_bytes;
             return pointer;
         }
     }
@@ -49,7 +64,9 @@ static void *probe_malloc(size_t size) {
         ExitProcess(95);
     }
 #endif
-    return ++attempts == fail_at ? NULL : track(malloc(size));
+    if (++attempts == fail_at)
+        return NULL;
+    return track(malloc(size), size);
 }
 
 static void *probe_calloc(size_t count, size_t size) {
@@ -61,14 +78,23 @@ static void *probe_calloc(size_t count, size_t size) {
 #endif
 #ifdef EXPECT_EMPTY_BEFORE_CALLOC_AFTER
     if (attempts == EXPECT_EMPTY_BEFORE_CALLOC_AFTER) {
-        if (live_count) {
-            fputs("live allocation after scope exit\n", stderr);
+        if (live_count || live_bytes) {
+            fprintf(stderr, "live allocations after scope exit: %zu blocks, %zu bytes\n",
+                    live_count, live_bytes);
             ExitProcess(95);
         }
         scope_checkpoint_seen = 1;
     }
 #endif
-    return ++attempts == fail_at ? NULL : track(calloc(count, size));
+    if (++attempts == fail_at)
+        return NULL;
+    void *pointer = calloc(count, size);
+    if (pointer && count && size > SIZE_MAX / count) {
+        free(pointer);
+        fputs("calloc size overflow in allocation probe\n", stderr);
+        probe_exit(96);
+    }
+    return track(pointer, count * size);
 }
 
 static void probe_free(void *pointer) {
@@ -77,7 +103,14 @@ static void probe_free(void *pointer) {
     for (size_t i = 0; i < sizeof(live) / sizeof(live[0]); i++) {
         if (live[i] == pointer) {
             live[i] = NULL;
+            if (!live_count || live_bytes < live_sizes[i]) {
+                fputs("allocation accounting underflow\n", stderr);
+                probe_exit(97);
+            }
+            live_bytes -= live_sizes[i];
+            live_sizes[i] = 0;
             --live_count;
+            ++total_frees;
             free(pointer);
             return;
         }
@@ -87,17 +120,26 @@ static void probe_free(void *pointer) {
 }
 
 static void check_cleanup(void) {
+    int leaked = 0;
     for (size_t i = 0; i < sizeof(live) / sizeof(live[0]); i++) {
         if (live[i]) {
-            fputs("live allocation at exit\n", stderr);
-            probe_exit(98);
+            fprintf(stderr, "live allocation at exit: %zu bytes\n", live_sizes[i]);
+            leaked = 1;
         }
+    }
+    if (leaked || live_count || live_bytes || total_allocations != total_frees) {
+        fprintf(stderr,
+                "allocation accounting mismatch: %zu blocks, %zu bytes live; "
+                "peak %zu bytes; %zu allocations, %zu frees\n",
+                live_count, live_bytes, peak_live_bytes, total_allocations, total_frees);
+        probe_exit(98);
     }
 }
 
 #define malloc probe_malloc
 #define calloc probe_calloc
 #define free probe_free
+#ifndef ALLOCATION_PROBE_SELF_TEST
 #ifdef COMPILER_PROBE
 #include "compiler.c"
 #else
@@ -108,6 +150,21 @@ static void check_cleanup(void) {
 #undef free
 #undef calloc
 #undef malloc
+#endif
+
+#ifdef ALLOCATION_PROBE_SELF_TEST
+int main(int argc, char **argv) {
+    if (atexit(check_cleanup))
+        return 99;
+    void *pointer = probe_malloc(7);
+    if (!pointer)
+        return 100;
+    if (argc > 1)
+        return 0;
+    probe_free(pointer);
+    return 0;
+}
+#else
 
 #ifdef COLLECTION_CLEANUP_PROBE
 static size_t collection_checkpoints;
@@ -157,6 +214,10 @@ static void check_collection_cleanup_checkpoint(size_t count, size_t size) {
 #endif
 
 int main(int argc, char **argv) {
+#ifdef ASAN_RUN
+    if (setvbuf(stdout, NULL, _IONBF, 0))
+        return 101;
+#endif
     if (argc > 1)
         fail_at = (unsigned)strtoul(argv[1], NULL, 10);
     if (atexit(check_cleanup))
@@ -198,3 +259,4 @@ int main(int argc, char **argv) {
     return status;
 #endif
 }
+#endif

@@ -33,6 +33,17 @@ try {
     Push-Location $scratchPath
     try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'allocation_probe.c') -Destination 'probe.c'
+        $probeFiles += 'allocation-accounting-probe.exe'
+        & $tcc '-Wl,--dynamicbase' '-DALLOCATION_PROBE_SELF_TEST' -o allocation-accounting-probe.exe probe.c
+        if ($LASTEXITCODE) { throw 'Allocation accounting probe build failed' }
+        Invoke-CheckedProgram '.\allocation-accounting-probe.exe' @() 0 ''
+        $leakCheck = Invoke-Captured '.\allocation-accounting-probe.exe' @('leak')
+        if ($leakCheck.Status -ne 98 -or
+            !$leakCheck.Text.Contains('live allocation at exit: 7 bytes') -or
+            !$leakCheck.Text.Contains('1 blocks, 7 bytes live')) {
+            throw "Allocation accounting probe did not detect the intentional leak: $($leakCheck.Text)"
+        }
+        Write-Output 'PASS allocation accounting detects intentional leaks'
         $cases = @(
             @{ Name = 'enums_basic'; Status = 0; Output = "true`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`n3`n3`ntrue`ntrue`nReady`n8`n42`ntrue`ntrue`ncaught conversion`ntrue" },
             @{ Name = 'enums_exception'; Status = 0; Output = 'true' },
@@ -46,12 +57,14 @@ try {
             @{ Name = 'exception_nested_finally'; Status = 0; Output = "inner finally`n15`nouter finally" },
             @{ Name = 'exception_rethrow'; Status = 0; Output = '12' },
             @{ Name = 'weak_lifetime'; Status = 0; Output = "10`n10`nnull`ntrue`n99`n10" },
+            @{ Name = 'weak_reference_accounting'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'weak_scope_release'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 2 },
             @{ Name = 'weak_scope_live_owner'; Status = 0; Output = "42`n42`n42"; OnlyOwnerBeforeWeakAfter = 2 },
             @{ Name = 'weak_cleanup'; Status = 0; Output = "true`ntrue`n2`ntrue`n3`n0" },
             @{ Name = 'strong_scope_cleanup'; Status = 0; Output = ((@('true') * 17) -join "`n"); EmptyBeforeCallocAfter = 37 },
             @{ Name = 'embedded_lifetime'; Status = 0; Output = "true`n7`ntrue`n12`ntrue`ntrue`ntrue" },
             @{ Name = 'embedded_list'; Status = 0; Output = "41`ntrue`n42`ntrue`ntrue`ntrue" },
+            @{ Name = 'memory_lifetime_randomized'; Status = 0; Output = "1`ntrue`n17`ntrue`n103`ntrue`n20261210`ntrue`n2147483646`ntrue"; AllocationLimit = 4096 },
             @{ Name = 'list_iteration'; Status = 0; Output = "5`n7`n5`n7`ntrue`n5`ntrue" },
             @{ Name = 'list_iteration_mutation'; Status = 1; Output = 'VO4 cannot structurally modify a list during iteration' },
             @{ Name = 'list_iteration_append'; Status = 1; Output = "1`nVO4 cannot structurally modify a list during iteration"; Unordered = $true },
@@ -310,6 +323,9 @@ try {
             reject_map_key = "type 'Point' is not a supported map key"
             reject_weak_map_value_type = "expected weak reference to 'Note', got 'Other'"
             reject_embedded_map_assignment = 'embedded map elements require insert or replace with a constructor'
+            reject_strong_field = "object field 's_child' requires w_ or e_"
+            reject_strong_parameter = "object parameter 's_node' requires w_"
+            reject_weak_method_dot = "use '?.' for this method call"
             reject_set_element_type = "type 'float64' is not a supported set element"
             reject_set_index = 'set elements are accessed with contains() or for-in'
             reject_list_pair_iteration = 'key/value for-in requires a map'

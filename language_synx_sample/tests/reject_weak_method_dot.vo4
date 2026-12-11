@@ -1,0 +1,8 @@
+class Node {
+    int64 value() { return 1; }
+}
+
+void main() {
+    Node w_node;
+    int64 v_result = w_node.value();
+}

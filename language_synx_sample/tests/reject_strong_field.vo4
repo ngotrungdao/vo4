@@ -1,0 +1,6 @@
+class Node {}
+class Box {
+    Node s_child;
+}
+
+void main() {}

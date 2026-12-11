@@ -363,7 +363,7 @@ Status labels describe the current compiler implementation, not the completeness
 2. **Implemented:** Primitive types, variables, functions, control flow, checked lowering and native executable output.
 3. **Partial:** Structs, strings and V1 enums are implemented; flags are not.
 4. **Implemented:** Classes, single ownership, weak references and embedding.
-5. **Partial:** Automatic scope cleanup and allocation-failure behavior have test coverage. Custom exception values, typed/universal catches, rethrow, cleanup during unwinding, and `finally` are implemented; built-in runtime faults and out-of-memory remain uncatchable.
+5. **Partial:** Automatic scope cleanup and allocation-failure behavior have test coverage. The allocation probe tracks live blocks and requested bytes, rejects unknown/double frees, checks for zero tracked allocations at process exit, and self-tests leak detection. Custom exception values, typed/universal catches, rethrow, cleanup during unwinding, and `finally` are implemented; built-in runtime faults and out-of-memory remain uncatchable. This is not a formal memory-safety proof.
 6. **Partial:** Collections, generics, interfaces, inheritance, and the documented basic switch patterns are implemented. Generic methods, generic inheritance, generic interfaces, and advanced patterns remain unsupported.
 7. **Not implemented:** Stackful coroutines and atomic blocks.
 8. **Not implemented:** Isolates and channels.

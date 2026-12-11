@@ -3081,6 +3081,9 @@ static int lower_block(Function *function, Statement *body, LoopBoundary *loop_b
             break;
         }
         }
+        fputs("#ifdef VO4_RUNTIME_VALIDATE\n"
+              "    vo_validate_runtime(1);\n"
+              "#endif\n", output);
     }
     if (!returned)
         cleanup_to(block_scope);
@@ -3461,7 +3464,27 @@ void emit_program(FILE *destination) {
         }
         if (!equal(release, "NULL"))
             fputs("}\n", output);
-        fprintf(output, "static const VoTypeInfo %s_type = {sizeof(%s), %s, %s};\n\n",
+        const char *visit = "NULL";
+        for (Binding *field = class_type->fields; field; field = field->next)
+            if (field->type == WEAK) {
+                visit = c_symbol("vo_visit_weak_refs_", class_type->name);
+                fprintf(output, "#ifdef VO4_RUNTIME_VALIDATE\n"
+                                "static void %s(VoObject *header, VoWeakReferenceVisitor visit) {\n"
+                                "    %s *object = (%s *)header;\n",
+                        visit, name, name);
+                for (Binding *weak_field = class_type->fields; weak_field; weak_field = weak_field->next)
+                    if (weak_field->type == WEAK)
+                        fprintf(output, "    visit(object->%s);\n",
+                                c_name("vo_field_", weak_field->name));
+                fputs("}\n#endif\n", output);
+                break;
+            }
+        fputs("#ifdef VO4_RUNTIME_VALIDATE\n", output);
+        fprintf(output, "static const VoTypeInfo %s_type = {sizeof(%s), %s, %s, %s};\n",
+                name, name, release, base ? format("&%s_type", base) : "NULL", visit);
+        fputs("#else\n", output);
+        fprintf(output, "static const VoTypeInfo %s_type = {sizeof(%s), %s, %s};\n"
+                        "#endif\n\n",
                 name, name, release, base ? format("&%s_type", base) : "NULL");
     }
     for (Function *function = functions; function; function = function->next) {
