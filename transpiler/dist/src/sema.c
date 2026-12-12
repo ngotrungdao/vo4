@@ -43,7 +43,8 @@ static Binding *declared;
 static const char *const vo_types[] = {
     "invalid", "void", "int64", "float64", "float32", "bool", "string",
     "int64?", "float64?", "float32?", "bool?", "string?", "object", "weak reference",
-    "embedded object"
+    "embedded object", "NativePtr", "cstring", "nativebuffer", "const nativebuffer",
+    "c_int", "c_size_t", "nativeresource"
 };
 
 StructType *find_struct(Token name) {
@@ -197,6 +198,8 @@ Type nullable_type(Type type) {
 }
 
 Type type_of(const char *text) {
+    if (equal(text, "NativePtr"))
+        return NATIVE_PTR;
     for (Type type = VOID; type <= TEXT; type++)
         if (equal(text, vo_types[type]))
             return type;
@@ -403,7 +406,8 @@ static Binding *lookup_binding(Expression *e) {
             binding->class_type = map->referent;
             return binding;
         }
-        if (list->list_type >= LIST_VALUE_BASE)
+        if (list->list_type >= LIST_VALUE_BASE || list->list_type == LIST_NATIVE_BUFFER ||
+            list->list_type == LIST_NATIVE_RESOURCE)
             return NULL;
         binding = allocate(sizeof(*binding));
         binding->type = list->list_type == LIST_WEAK ? WEAK : EMBEDDED;
@@ -420,7 +424,8 @@ Binding *object_binding(Expression *e) {
 }
 
 Class *reference_class(Token name, int list_type) {
-    if (list_type < 0 || list_type >= LIST_VALUE_BASE)
+    if (list_type < 0 || list_type >= LIST_VALUE_BASE || list_type == LIST_NATIVE_BUFFER ||
+        list_type == LIST_NATIVE_RESOURCE)
         return NULL;
     Class *type = require_class(name);
     if (list_type == LIST_EMBED && type->interface_type)
@@ -432,6 +437,8 @@ Binding *resolve_list_receiver(Expression *e) {
     Binding *receiver = object_binding(e->left);
     if (!receiver->list_type)
         fail("list operation requires List<embed T>");
+    if (receiver->list_type == LIST_NATIVE_RESOURCE && e->kind == INDEX)
+        fail("NativeResource does not support indexing");
     if (receiver->list_type < 0 && map_type(receiver->list_type)->value == VOID && e->kind == INDEX)
         fail("set elements are accessed with contains() or for-in");
     if ((receiver->type != OBJECT) != e->weak_access) {
@@ -543,6 +550,8 @@ Type hint(Expression *e) {
         return INVALID;
     case INDEX: {
         int list_type = resolve_list_receiver(e)->list_type;
+        if (list_type == LIST_NATIVE_BUFFER)
+            return INTEGER;
         if (list_type < 0)
             return base_value_type(map_type(list_type)->value);
         return list_type >= LIST_VALUE_BASE ? base_value_type(list_type - LIST_VALUE_BASE) :
@@ -581,6 +590,10 @@ Type hint(Expression *e) {
         if (structure)
             return base_value_type(resolve_struct_method(e, structure)->type);
         Binding *receiver = object_binding(e->left);
+        if (receiver->list_type == LIST_NATIVE_BUFFER)
+            return equal(e->token.text, "count") ? INTEGER : INVALID;
+        if (receiver->list_type == LIST_NATIVE_RESOURCE)
+            return equal(e->token.text, "isOpen") ? BOOL : VOID;
         if (receiver->list_type < 0) {
             MapType *map = map_type(receiver->list_type);
             if (map->value == VOID && (equal(e->token.text, "add") || equal(e->token.text, "contains")))
@@ -1123,6 +1136,16 @@ void validate_late_generic_classes(void) {
     }
 }
 
+static int same_external_signature(Function *left, Function *right) {
+    Binding *a = left->parameters, *b = right->parameters;
+    if (left->external_result != right->external_result)
+        return 0;
+    for (; a && b; a = a->next, b = b->next)
+        if (a->type != b->type)
+            return 0;
+    return !a && !b;
+}
+
 void validate_functions(int require_main) {
     validate_structs();
     validate_specialization_types();
@@ -1138,6 +1161,27 @@ void validate_functions(int require_main) {
         fail("a runnable program requires void main()");
     for (Function *function = functions; function; function = function->next) {
         locate(function->name);
+        if (function->external) {
+            if (equal(function->name.text, "main"))
+                fail("entry point 'main' cannot be external");
+            if (generic_function_export(function->name) >= 0)
+                fail("external function '%s' cannot be overloaded", function->name.text);
+            for (Binding *parameter = function->parameters; parameter; parameter = parameter->next)
+                for (Binding *previous = function->parameters; previous != parameter; previous = previous->next)
+                    if (equal(parameter->name, previous->name))
+                        fail("duplicate parameter '%s'", parameter->name);
+        }
+        for (Function *other = functions; other != function; other = other->next) {
+            if (other->specialization_id || function->specialization_id ||
+                !equal(function->name.text, other->name.text) ||
+                (!function->external && !other->external))
+                continue;
+            if (token_module(function->name) == token_module(other->name))
+                fail("external function '%s' cannot be overloaded or redeclared in the same module",
+                     function->name.text);
+            if (function->external && other->external && !same_external_signature(function, other))
+                fail("conflicting external declarations for '%s'", function->name.text);
+        }
         if (equal(function->name.text, "print"))
             fail("reserved function name '%s'", function->name.text);
         if (!function->specialization_id &&

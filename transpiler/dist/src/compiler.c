@@ -54,6 +54,7 @@ static SourceUnit *units;
 static Vo4ResolvePackage package_resolver;
 static void *package_context;
 static unsigned module_scope_count;
+static const char filesystem_package;
 
 void locate(Token token) {
     line = token.line;
@@ -117,6 +118,16 @@ Module *module_import(Token name) {
         }
     }
     return module_in_package(name, package);
+}
+
+Module *module_builtin_filesystem(Token name) {
+    Module *module = module_in_package(name, &filesystem_package);
+    if (!module->scope_id) {
+        if (module_scope_count == UINT_MAX)
+            fail("too many package-scoped modules");
+        module->scope_id = ++module_scope_count;
+    }
+    return module;
 }
 
 Module *imported_module(SourceUnit *unit, const char *name) {
@@ -212,6 +223,37 @@ static Module *parse_source(Vo4Source source, Module *expected, int check_direct
     return unit->module;
 }
 
+static void install_filesystem_function(Module *module, const char *path, int operation) {
+    int writing = operation == BUILTIN_FILE_WRITE;
+    Function *function = allocate(sizeof(*function));
+    function->name = (Token){NAME, writing ? "writeAt" : "readAt", 1, path, NULL, module};
+    function->type = INTEGER;
+    function->exported = 1;
+    function->builtin_file = operation;
+    Binding **tail = &function->parameters;
+    const Type types[] = {TEXT, NATIVE_BUFFER_ARG, INTEGER, INTEGER};
+    const char *names[] = {"v_path", "v_buffer", writing ? "v_length" : "v_offset", "v_offset"};
+    for (unsigned i = 0; i < (unsigned)(writing ? 4 : 3); ++i) {
+        *tail = allocate(sizeof(**tail));
+        (*tail)->name = names[i];
+        (*tail)->type = types[i];
+        tail = &(*tail)->next;
+    }
+    function->next = functions;
+    functions = function;
+}
+
+static void install_filesystem_module(Module *module) {
+    static const Vo4Source source = {
+        "<builtin.filesystem>",
+        "module filesystem; public exception FileError {"
+        " string v_operation; int64 v_code; bool v_closeFailed; int64 v_closeCode; }"
+    };
+    parse_source(source, module, 0, &filesystem_package);
+    install_filesystem_function(module, source.path, BUILTIN_FILE_READ);
+    install_filesystem_function(module, source.path, BUILTIN_FILE_WRITE);
+}
+
 static void check_import_cycles(void) {
     int changed;
     do {
@@ -243,7 +285,9 @@ static void check_import_cycles(void) {
 
 static int generate_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
                             Vo4LoadModule load_module, Vo4LoadScopedModule load_scoped,
-                            Vo4ResolvePackage resolve, const void *entry_package, void *context) {
+                            Vo4ResolvePackage resolve, const void *entry_package, void *context,
+                            FILE *declarations, FILE *symbols,
+                            Vo4ValidateNative validate, void *validation_context) {
     source_path = count ? sources[0].path : "<input>";
     functions = NULL;
     reset_generics();
@@ -274,6 +318,11 @@ static int generate_project(const Vo4Source *sources, size_t count, FILE *destin
             module = module->next;
         if (!module)
             break;
+        if (module->package == &filesystem_package) {
+            module->loaded = 1;
+            install_filesystem_module(module);
+            continue;
+        }
         const Vo4Source *files = NULL;
         size_t file_count = 0;
         int loaded = load_scoped ? load_scoped(context, module->package, module->name, &files, &file_count) :
@@ -291,14 +340,37 @@ static int generate_project(const Vo4Source *sources, size_t count, FILE *destin
     validate_selective_imports(units);
     specialize_functions();
     validate_functions(require_main);
-    emit_program(destination);
+    if (resolve && !validate)
+        for (Function *function = functions; function; function = function->next)
+            if (function->external) {
+                locate(function->name);
+                fail("external functions are not supported in package builds");
+            }
+    emit_program(destination, declarations, symbols);
+    if (validate && !validate(validation_context, destination, declarations, symbols)) {
+        release_allocations();
+        return 0;
+    }
     release_allocations();
     return 1;
 }
 
 int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
                          Vo4LoadModule load_module, void *context) {
-    return generate_project(sources, count, destination, require_main, load_module, NULL, NULL, NULL, context);
+    return generate_project(sources, count, destination, require_main, load_module, NULL, NULL, NULL, context,
+                            NULL, NULL, NULL, NULL);
+}
+
+int vo4_generate_native_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
+                                Vo4LoadModule load_module, void *context,
+                                FILE *declarations, FILE *symbols,
+                                Vo4ValidateNative validate, void *validation_context) {
+    if (!declarations || !symbols || !validate) {
+        fputs("invalid external declaration output\n", stderr);
+        return 0;
+    }
+    return generate_project(sources, count, destination, require_main, load_module, NULL, NULL, NULL, context,
+                            declarations, symbols, validate, validation_context);
 }
 
 int vo4_generate_scoped_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
@@ -309,7 +381,21 @@ int vo4_generate_scoped_project(const Vo4Source *sources, size_t count, FILE *de
         return 0;
     }
     return generate_project(sources, count, destination, require_main, NULL, load_module,
-                            resolve_package, entry_package, context);
+                            resolve_package, entry_package, context, NULL, NULL, NULL, NULL);
+}
+
+int vo4_generate_scoped_native_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
+                                       const void *entry_package, Vo4ResolvePackage resolve_package,
+                                       Vo4LoadScopedModule load_module, void *context,
+                                       FILE *declarations, FILE *symbols,
+                                       Vo4ValidateNative validate, void *validation_context) {
+    if (!entry_package || !resolve_package || !load_module || !declarations || !symbols || !validate) {
+        fputs("invalid package-scoped native compiler input\n", stderr);
+        return 0;
+    }
+    return generate_project(sources, count, destination, require_main, NULL, load_module,
+                            resolve_package, entry_package, context, declarations, symbols,
+                            validate, validation_context);
 }
 
 int vo4_generate_sources(const Vo4Source *sources, size_t count, FILE *output, int require_main) {

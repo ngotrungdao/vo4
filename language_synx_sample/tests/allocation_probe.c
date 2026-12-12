@@ -146,6 +146,9 @@ static void check_cleanup(void) {
 #define main sample_main
 #include "program.c"
 #undef main
+#ifdef VO4_EXAMPLE_NATIVE_PROBE
+#include "api.c"
+#endif
 #endif
 #undef free
 #undef calloc

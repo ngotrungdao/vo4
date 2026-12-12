@@ -1,0 +1,6 @@
+module demo;
+import mathlib;
+
+void main() {
+    print(mathlib.doubleValue(21));
+}

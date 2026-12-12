@@ -1,0 +1,74 @@
+extern "C" NativePtr sensor_open();
+extern "C" void sensor_close(NativePtr v_sensor);
+extern "C" c_size_t sensor_read(nativeresource v_sensor, nativebuffer v_data, c_size_t v_capacity);
+extern "C" c_int sensor_active();
+
+exception SensorError {
+    string v_message;
+}
+
+enum Level {
+    Normal,
+    High
+}
+
+alias AlertCheck = bool Function(int64);
+
+class Metrics {
+    static int64 v_readings = 0;
+
+    static void record(int64 v_count) {
+        Metrics.v_readings = Metrics.v_readings + v_count;
+    }
+}
+
+void report() {
+    NativeBuffer s_readings = new NativeBuffer(3);
+    unsafe {
+        NativeResource s_sensor = new NativeResource(sensor_open(), sensor_close);
+        if (s_sensor.isOpen() == false) {
+            throw SensorError("Unable to open sensor");
+        }
+        int64 v_count = sensor_read(s_sensor, s_readings, s_readings.count());
+        if (v_count == 0) {
+            throw SensorError("No readings");
+        }
+        int64 v_index = 0;
+        int64 v_sum = 0;
+        while (v_index < v_count) {
+            v_sum = v_sum + s_readings[v_index];
+            v_index = v_index + 1;
+        }
+        Metrics.record(v_count);
+
+        int64 v_threshold = 20;
+        AlertCheck s_isHigh = (int64 v_average) {
+            return v_average > v_threshold;
+        };
+        Level v_level = Level.Normal;
+        if (s_isHigh((v_sum : v_count))) {
+            v_level = Level.High;
+        }
+        string v_label = switch (v_level) {
+            case Level.Normal => "normal",
+            case Level.High => "high"
+        };
+        print("Readings:");
+        print(v_count);
+        print("Sum:");
+        print(v_sum);
+        print(v_label);
+        print(Metrics.v_readings);
+    }
+}
+
+void main() {
+    try {
+        report();
+    } catch (SensorError v_error) {
+        print(v_error.v_message);
+    }
+    unsafe {
+        print(sensor_active());
+    }
+}

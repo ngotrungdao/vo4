@@ -1,4 +1,5 @@
 #include "package_manifest.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -39,10 +40,116 @@ static int string_field(toml_datum_t table, const char *key, const char *path,
     return 1;
 }
 
+static int valid_git_url(const char *url) {
+    const char *authority, *end, *at;
+    int ssh;
+    for (const unsigned char *p = (const unsigned char *)url; *p; p++)
+        if (*p <= 0x20 || *p == 0x7f || *p == '?' || *p == '#' || *p == '\\')
+            return 0;
+    if (!strncmp(url, "https://", 8)) {
+        authority = url + 8;
+        ssh = 0;
+    } else if (!strncmp(url, "ssh://", 6)) {
+        authority = url + 6;
+        ssh = 1;
+    } else {
+        const char *colon = strchr(url, ':');
+        const char *at_sign = strchr(url, '@');
+        if (!colon || colon == url || !colon[1] || colon[1] == ':' ||
+            (colon[1] == '/' && colon[2] == '/') ||
+            (colon == url + 1 && isalpha((unsigned char)*url)) ||
+            memchr(url, '/', (size_t)(colon - url)) ||
+            (at_sign && (at_sign == url || at_sign >= colon || at_sign + 1 == colon)))
+            return 0;
+        for (const unsigned char *p = (const unsigned char *)url; p < (const unsigned char *)colon; p++)
+            if (!(isalnum(*p) || *p == '-' || *p == '.' || *p == '_' || *p == '@'))
+                return 0;
+        return !at_sign || !memchr(at_sign + 1, '@', (size_t)(colon - at_sign - 1));
+    }
+    end = strchr(authority, '/');
+    if (!end || end == authority || !end[1])
+        return 0;
+    at = memchr(authority, '@', (size_t)(end - authority));
+    if (at) {
+        if (!ssh || at == authority || at + 1 == end ||
+            memchr(authority, ':', (size_t)(at - authority)) ||
+            memchr(at + 1, '@', (size_t)(end - at - 1)))
+            return 0;
+    }
+    return 1;
+}
+
+static int valid_git_tag(const char *tag) {
+    const char *component = tag;
+    if (!*tag || *tag == '-' || *tag == '/' || tag[strlen(tag) - 1] == '.' ||
+        tag[strlen(tag) - 1] == '/' || strstr(tag, "..") || strstr(tag, "@{") ||
+        !strcmp(tag, "@"))
+        return 0;
+    for (const unsigned char *p = (const unsigned char *)tag;; p++) {
+        if (!*p || *p == '/') {
+            size_t length = (size_t)((const char *)p - component);
+            if (!length || *component == '.' ||
+                (length >= 5 && !memcmp(component + length - 5, ".lock", 5)))
+                return 0;
+            if (!*p)
+                return 1;
+            component = (const char *)p + 1;
+        } else if (*p <= 0x20 || *p == 0x7f || strchr("~^:?*[\\", *p)) {
+            return 0;
+        }
+    }
+}
+
+static int valid_git_revision(const char *rev) {
+    size_t n = strlen(rev);
+    if (n != 40 && n != 64)
+        return 0;
+    for (const unsigned char *p = (const unsigned char *)rev; *p; p++)
+        if (!isxdigit(*p))
+            return 0;
+    return 1;
+}
+
+int vo4_parse_dependency(Vo4Dependency *result, toml_datum_t table,
+                         const char *path, const char *name) {
+    static const char *const keys[] = {"path", "git", "tag", "rev", "subdir"};
+    memset(result, 0, sizeof(*result));
+    if (!check_keys(table, path, name, keys, 5) ||
+        !string_field(table, "path", path, name, 0, 1, &result->path) ||
+        !string_field(table, "git", path, name, 0, 1, &result->git) ||
+        !string_field(table, "tag", path, name, 0, 1, &result->tag) ||
+        !string_field(table, "rev", path, name, 0, 1, &result->rev) ||
+        !string_field(table, "subdir", path, name, 0, 1, &result->subdir))
+        return 0;
+    if (result->path && !result->git && !result->tag && !result->rev && !result->subdir)
+        return 1;
+    if (!result->path && result->git && (!!result->tag != !!result->rev)) {
+        if (!valid_git_url(result->git)) {
+            fprintf(stderr, "%s: %s.git must be an HTTPS or SSH URL without credentials or a query\n",
+                    path, name);
+            return 0;
+        }
+        if ((result->tag && !valid_git_tag(result->tag)) ||
+            (result->rev && !valid_git_revision(result->rev))) {
+            fprintf(stderr, "%s: %s must specify a valid Git tag or full commit hash\n", path, name);
+            return 0;
+        }
+        if (result->subdir && (result->subdir[0] == '/' || result->subdir[0] == '\\' ||
+                               strchr(result->subdir, ':'))) {
+            fprintf(stderr, "%s: %s.subdir must be relative to the repository\n", path, name);
+            return 0;
+        }
+        return 1;
+    }
+    fprintf(stderr, "%s: %s must specify either path or git with exactly one of tag or rev\n",
+            path, name);
+    return 0;
+}
+
 int vo4_parse_manifest(Vo4Manifest *manifest, const char *path, const char *text, int length) {
-    static const char *const root_keys[] = {"package", "dependencies"};
+    static const char *const root_keys[] = {"package", "dependencies", "native"};
     static const char *const package_keys[] = {"name", "kind", "version", "entry"};
-    static const char *const dependency_keys[] = {"path"};
+    static const char *const native_keys[] = {"headers", "libraries"};
     memset(manifest, 0, sizeof(*manifest));
     manifest->document = toml_parse(text, length);
     if (!manifest->document.ok) {
@@ -50,7 +157,7 @@ int vo4_parse_manifest(Vo4Manifest *manifest, const char *path, const char *text
         return 0;
     }
     toml_datum_t root = manifest->document.toptab;
-    if (!check_keys(root, path, "manifest", root_keys, 2))
+    if (!check_keys(root, path, "manifest", root_keys, 3))
         goto invalid;
     toml_datum_t package = toml_get(root, "package");
     if (package.type != TOML_TABLE) {
@@ -83,15 +190,43 @@ int vo4_parse_manifest(Vo4Manifest *manifest, const char *path, const char *text
             const char *name = deps.u.tab.key[i];
             int name_length = deps.u.tab.len[i];
             toml_datum_t dependency = deps.u.tab.value[i];
-            const char *dependency_path;
+            Vo4Dependency parsed;
             if (!name_length || memchr(name, 0, (size_t)name_length) ||
                 dependency.type != TOML_TABLE) {
                 fprintf(stderr, "%s: dependency %.*s must be a table\n", path, name_length, name);
                 goto invalid;
             }
-            if (!check_keys(dependency, path, name, dependency_keys, 1) ||
-                !string_field(dependency, "path", path, name, 1, 1, &dependency_path))
+            if (!vo4_parse_dependency(&parsed, dependency, path, name))
                 goto invalid;
+        }
+    }
+    toml_datum_t native = toml_get(root, "native");
+    if (native.type != TOML_UNKNOWN && native.type != TOML_TABLE) {
+        fprintf(stderr, "%s: native must be a table\n", path);
+        goto invalid;
+    }
+    if (native.type == TOML_TABLE) {
+        if (!check_keys(native, path, "native", native_keys, 2))
+            goto invalid;
+        manifest->native_headers = toml_get(native, "headers");
+        manifest->native_libraries = toml_get(native, "libraries");
+        toml_datum_t arrays[] = {manifest->native_headers, manifest->native_libraries};
+        for (int i = 0; i < 2; i++) {
+            if (arrays[i].type == TOML_UNKNOWN)
+                continue;
+            if (arrays[i].type != TOML_ARRAY) {
+                fprintf(stderr, "%s: native.%s must be an array of nonempty paths\n", path, native_keys[i]);
+                goto invalid;
+            }
+            for (int j = 0; j < arrays[i].u.arr.size; j++) {
+                toml_datum_t item = arrays[i].u.arr.elem[j];
+                if (item.type != TOML_STRING || !item.u.str.len ||
+                    memchr(item.u.str.ptr, 0, (size_t)item.u.str.len)) {
+                    fprintf(stderr, "%s: native.%s must be an array of nonempty paths\n",
+                            path, native_keys[i]);
+                    goto invalid;
+                }
+            }
         }
     }
     return 1;

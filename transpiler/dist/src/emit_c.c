@@ -2,6 +2,7 @@
 #include "runtime.h"
 #include "object_runtime.h"
 #include "embedded_runtime.h"
+#include "file_runtime.h"
 #include "string_runtime.h"
 #include "unicode_case_data.h"
 #include "unicode_case_runtime.h"
@@ -43,7 +44,8 @@ static int this_live;
 static const char *const c_types[] = {
     "invalid", "void", "int64_t", "double", "float", "uint8_t", "VoString",
     "VoMaybeInt64", "VoMaybeFloat64", "VoMaybeFloat32", "VoMaybeBool", "VoMaybeString", "invalid",
-    "VoWeakControl *", "VoObject *"
+    "VoWeakControl *", "VoObject *", "void *", "const char *", "void *", "const void *",
+    "int", "size_t", "void *"
 };
 
 static const char *format(const char *pattern, ...) {
@@ -214,6 +216,10 @@ static const char *list_storage_arguments(int list_type) {
 }
 
 static const char *reference_type_name(Class *class_type, int list_type) {
+    if (list_type == LIST_NATIVE_BUFFER)
+        return "NativeBuffer";
+    if (list_type == LIST_NATIVE_RESOURCE)
+        return "NativeResource";
     if (list_type < 0) {
         MapType *type = map_type(list_type);
         if (type->value == VOID)
@@ -641,6 +647,8 @@ static void track_weak(const char *slot) {
 }
 
 static const char *function_name(Function *function) {
+    if (function->external)
+        return function->name.text;
     if (function->specialization_id)
         return format("vo_generic_%u", function->specialization_id);
     if (function->struct_owner)
@@ -777,7 +785,28 @@ static const char *lower_arguments(Expression *argument, Function *function, con
         Binding *parameter = bound[order].parameter;
         Expression *input = bound[order].input;
         Value value;
-        if (parameter->type == WEAK) {
+        if (parameter->type == CSTRING) {
+            Value source = expect(input, TEXT);
+            Value copy = text_temporary(format("vo_native_cstring(%s)", source.code), NULL);
+            values[bound[order].index] = format("%s.bytes", copy.code);
+            continue;
+        } else if (parameter->type == NATIVE_BUFFER_ARG || parameter->type == NATIVE_CONST_BUFFER_ARG) {
+            Binding *buffer = input->kind == VARIABLE ? find_local(input->token.text) : NULL;
+            if (!buffer || buffer->type != OBJECT || buffer->list_type != LIST_NATIVE_BUFFER)
+                fail("%s argument requires a strong NativeBuffer local", type_name(parameter->type));
+            values[bound[order].index] = format("%s->bytes", c_name("vo_v_", buffer->name));
+            continue;
+        } else if (parameter->type == NATIVE_RESOURCE_ARG) {
+            Binding *resource = input->kind == VARIABLE ? find_local(input->token.text) : NULL;
+            if (!resource || resource->type != OBJECT || resource->list_type != LIST_NATIVE_RESOURCE)
+                fail("nativeresource argument requires a strong NativeResource local");
+            value = temporary((Value){format("vo_native_resource_borrow(%s)", c_name("vo_v_", resource->name)),
+                                      NATIVE_PTR});
+        } else if (parameter->type == C_INT || parameter->type == C_SIZE_T) {
+            Value source = temporary(expect(input, INTEGER));
+            const char *helper = parameter->type == C_INT ? "vo_native_int_arg" : "vo_native_size_arg";
+            value = temporary((Value){format("%s(%s)", helper, source.code), parameter->type});
+        } else if (parameter->type == WEAK) {
             const char *handle = acquire_weak(input, parameter->class_type,
                                               parameter->list_type);
             value = temporary((Value){handle, WEAK});
@@ -791,6 +820,39 @@ static const char *lower_arguments(Expression *argument, Function *function, con
     for (unsigned index = 0; index < count; index++)
         arguments = format("%s%s%s", arguments, *arguments ? ", " : "", values[index]);
     return arguments;
+}
+
+static Value lower_file_operation(Expression *call, Function *function) {
+    int writing = function->builtin_file == BUILTIN_FILE_WRITE;
+    CallArgument *arguments = bind_call_arguments(call->arguments, function, writing ? 4 : 3);
+    if (call->weak_access)
+        fail("filesystem %s must be called directly", function->name.text);
+    const char *boundary = cleanup_mark();
+    Value path = temporary(expect(arguments[0].input, TEXT));
+    Expression *input = arguments[1].input;
+    Binding *buffer = input->kind == VARIABLE ? find_local(input->token.text) : NULL;
+    if (!buffer || buffer->type != OBJECT || buffer->list_type != LIST_NATIVE_BUFFER)
+        fail("filesystem %s requires a strong NativeBuffer local", function->name.text);
+    Value length = {0};
+    if (writing)
+        length = temporary(expect(arguments[2].input, INTEGER));
+    Value offset = temporary(expect(arguments[writing ? 3 : 2].input, INTEGER));
+    const char *result = format("vo_file_result_%d", ++temporary_id);
+    fprintf(output, "    VoFileResult %s = vo_file_%s_at(%s, %s, %s%s%s);\n",
+            result, writing ? "write" : "read", path.code, c_name("vo_v_", buffer->name),
+            writing ? length.code : "", writing ? ", " : "", offset.code);
+    Token name = {NAME, "FileError", 0, NULL, NULL, token_module(function->name)};
+    StructType *error = find_struct(name);
+    if (!error || !error->exception_type)
+        fail("missing filesystem FileError type");
+    fprintf(output, "    if (%s.operation) %s((%s){vo_string_literal(%s.operation), "
+                    "(int64_t)%s.code, (uint8_t)%s.close_failed, (int64_t)%s.close_code}, %s, %d);\n",
+            result, c_symbol("vo_throw_", error->name), c_type(error->type), result,
+            result, result, result, quoted_source_path(call->token.path), call->token.line);
+    Value count = temporary((Value){format("%s.count", result), INTEGER});
+    cleanup_to(boundary);
+    this_live = 0;
+    return count;
 }
 
 static Value lower_struct_method(Expression *e, StructType *structure) {
@@ -1782,6 +1844,25 @@ static Value lower_list_identity_search(Expression *e, Binding *binding) {
 
 static Value lower_list_operation(Expression *e) {
     Binding *binding = resolve_list_receiver(e);
+    if (binding->list_type == LIST_NATIVE_RESOURCE) {
+        const char *resource = c_name("vo_v_", e->left->token.text);
+        if (e->arguments || (!equal(e->token.text, "isOpen") && !equal(e->token.text, "close")))
+            fail("NativeResource supports only isOpen() and close()");
+        if (equal(e->token.text, "isOpen"))
+            return (Value){format("(%s->handle != NULL)", resource), BOOL};
+        fprintf(output, "    vo_native_resource_close(%s);\n", resource);
+        return (Value){"(void)0", VOID};
+    }
+    if (binding->list_type == LIST_NATIVE_BUFFER) {
+        const char *buffer = c_name("vo_v_", e->left->token.text);
+        if (e->kind == METHOD) {
+            if (!equal(e->token.text, "count") || e->arguments)
+                fail("NativeBuffer supports only count() and indexed byte access");
+            return (Value){format("(int64_t)%s->length", buffer), INTEGER};
+        }
+        Value index = temporary(expect(e->right, INTEGER));
+        return temporary((Value){format("vo_native_buffer_get(%s, %s)", buffer, index.code), INTEGER});
+    }
     if (binding->list_type < 0)
         return lower_map_operation(e, binding, NULL);
     Type common = e->kind == METHOD ? common_list_method(e->token.text) : INVALID;
@@ -1897,6 +1978,8 @@ static Value lower_list_operation(Expression *e) {
 
 static Value expect(Expression *e, Type type) {
     Type base = base_value_type(type);
+    if (type == NATIVE_PTR && is_null(e))
+        return (Value){"NULL", NATIVE_PTR};
     if (has_nullable_storage(type) && is_null(e))
         return (Value){base == TEXT ? "(VoString){0}" : "0", base, "0"};
     Value value = lower(e, type);
@@ -1922,6 +2005,8 @@ static Function *function_for_callable(Token name, StructType *callable) {
     }
     if (match)
         require_visible(name, match->exported);
+    if (match && match->external)
+        fail("external function '%s' cannot be used as a callable value", name.text);
     return match;
 }
 
@@ -2127,6 +2212,8 @@ static Binding *closure_captures(Function *lambda) {
         if (local->type == EMBEDDED)
             fail("closure cannot capture embedded object '%s'; capture a weak reference",
                  local->name);
+        if (local->type == NATIVE_PTR)
+            fail("closure cannot capture native pointer '%s'", local->name);
         Binding *capture = allocate(sizeof(*capture));
         *capture = *local;
         capture->next = NULL;
@@ -2640,9 +2727,24 @@ static Value lower(Expression *e, Type expected) {
             function = find_function(e->token);
             require_visible(e->token, function->exported);
         }
+        if (function->builtin_file)
+            return lower_file_operation(e, function);
+        if (function->external) {
+            function->external_called = 1;
+            if (!e->unsafe_context)
+                fail("call to external function '%s' requires an unsafe block", text);
+            if (e->weak_access)
+                fail("external function '%s' must be called directly", text);
+            for (Expression *argument = e->arguments; argument; argument = argument->next)
+                if (argument->argument_label && !find_local(argument->argument_label))
+                    fail("external function '%s' does not accept named arguments", text);
+        }
         const char *boundary = cleanup_mark();
         const char *arguments = lower_arguments(e->arguments, function, "");
-        Value result = {format("%s(%s)", function_name(function), arguments), function->type};
+        const char *call = format("%s(%s)", function_name(function), arguments);
+        if (function->external && function->external_result == C_SIZE_T)
+            call = format("vo_native_size_result(%s)", call);
+        Value result = {call, function->type};
         if (result.type == VOID) {
             fprintf(output, "    %s;\n", result.code);
             result.code = "(void)0";
@@ -2704,6 +2806,8 @@ static Value lower(Expression *e, Type expected) {
                 const char *present = value.present;
                 if (value.type == WEAK || value.type == EMBEDDED)
                     present = format("(%s != NULL)", target_code(value));
+                if (value.type == NATIVE_PTR)
+                    present = format("(%s != NULL)", value.code);
                 if (!present)
                     fail("null comparison requires a nullable value");
                 return (Value){format("%s%s", *text == '=' ? "!" : "", present), BOOL};
@@ -2731,6 +2835,7 @@ static Value lower(Expression *e, Type expected) {
             }
             if (nullable(left) || left.type == VOID || left.type == WEAK || left.type == EMBEDDED ||
                 left.type == TEXT || structure ||
+                (left.type == NATIVE_PTR && !equal(text, "==") && !equal(text, "!=")) ||
                 (left.type == BOOL && (*text == '<' || *text == '>')))
                 fail("operator '%s' cannot compare %s", text, type_name(left.type));
             left = temporary(left);
@@ -2936,7 +3041,7 @@ static void named_signature(Function *function, const char *name) {
         fputs("int main(void)", output);
         return;
     }
-    fprintf(output, "%s %s(", c_type(function->type), name);
+    fprintf(output, "%s %s(", c_type(function->external ? function->external_result : function->type), name);
     if (function->closure_invoke) {
         fputs("VoWeakControl *vo_closure_arg", output);
         if (function->parameters)
@@ -3026,6 +3131,14 @@ static void emit_assignment(Statement *s) {
     const char *strong_receiver = NULL;
     if (destination->kind == INDEX) {
         Binding *list = resolve_list_receiver(destination);
+        if (list->list_type == LIST_NATIVE_BUFFER) {
+            const char *buffer = c_name("vo_v_", destination->left->token.text);
+            Value index = temporary(expect(destination->right, INTEGER));
+            fprintf(output, "    vo_native_buffer_check(%s, %s);\n", buffer, index.code);
+            Value value = temporary(expect(s->value, INTEGER));
+            fprintf(output, "    vo_native_buffer_set(%s, %s, %s);\n", buffer, index.code, value.code);
+            return;
+        }
         if (list->list_type < 0) {
             lower_map_operation(destination, list, s->value);
             return;
@@ -3402,6 +3515,10 @@ static int lower_block(Function *function, Statement *body, LoopBoundary *loop_b
                 break;
             }
             Binding *source = object_binding(s->value);
+            if (source->list_type == LIST_NATIVE_RESOURCE)
+                fail("NativeResource iteration is not supported");
+            if (source->list_type == LIST_NATIVE_BUFFER)
+                fail("NativeBuffer iteration is not supported");
             MapType *map = source->list_type < 0 ? map_type(source->list_type) : NULL;
             int paired = s->iteration_value.text != NULL;
             if (paired && (!map || map->value == VOID))
@@ -3541,6 +3658,47 @@ static int lower_block(Function *function, Statement *body, LoopBoundary *loop_b
                 locals->closure_owner = 1;
                 break;
             }
+            if (s->list_type == LIST_NATIVE_RESOURCE) {
+                Expression *factory = s->value->arguments;
+                Expression *release = factory ? factory->next : NULL;
+                if (s->list_constructor != LIST_NATIVE_RESOURCE || !factory || !release ||
+                    release->next || factory->argument_label || release->argument_label)
+                    fail("NativeResource constructor expects a factory call and release function");
+                if (factory->kind != CALL || factory->weak_access || factory->type_arguments ||
+                    !factory->left || factory->left->kind != VARIABLE ||
+                    find_local(factory->left->token.text))
+                    fail("NativeResource requires a direct external factory call");
+                Function *opener = find_function_call(factory);
+                if (!opener || !opener->external || opener->external_result != NATIVE_PTR)
+                    fail("NativeResource requires a direct external factory call returning NativePtr");
+                if (!factory->unsafe_context)
+                    fail("call to external function '%s' requires an unsafe block", opener->name.text);
+                for (Expression *argument = factory->arguments; argument; argument = argument->next)
+                    if (argument->argument_label && !find_local(argument->argument_label))
+                        fail("external function '%s' does not accept named arguments", opener->name.text);
+                if (release->kind != VARIABLE || find_local(release->token.text))
+                    fail("NativeResource requires an external release function");
+                Function *closer = find_function(release->token);
+                if (!closer || !closer->external || closer->external_result != VOID ||
+                    !closer->parameters || closer->parameters->type != NATIVE_PTR ||
+                    closer->parameters->next)
+                    fail("NativeResource release function must have signature void (NativePtr)");
+                require_visible(release->token, closer->exported);
+                opener->external_called = 1;
+                closer->external_called = 1;
+                const char *owner = c_name("vo_owner_", name);
+                const char *resource = c_name("vo_v_", name);
+                fprintf(output, "    VoOwner %s;\n    VoNativeResource *%s = vo_native_resource_new(&%s, %s);\n",
+                        owner, resource, owner, function_name(closer));
+                const char *boundary = cleanup_mark();
+                const char *arguments = lower_arguments(factory->arguments, opener, "");
+                fprintf(output, "    %s->handle = %s(%s);\n", resource, function_name(opener), arguments);
+                cleanup_to(boundary);
+                bind(name, OBJECT);
+                locals->list_type = LIST_NATIVE_RESOURCE;
+                this_live = 0;
+                break;
+            }
             Class *class_type = reference_class(s->class_name, s->list_type);
             const char *type_name;
             const char *owner_name;
@@ -3553,13 +3711,23 @@ static int lower_block(Function *function, Statement *body, LoopBoundary *loop_b
             type_name = class_type ? c_symbol("vo_class_", class_type->name) : NULL;
             owner_name = c_name("vo_owner_", name);
             const char *boundary = cleanup_mark();
-            const char *arguments = constructor_arguments(class_type, s->list_type,
-                                                          s->value->arguments);
+            const char *arguments;
+            if (s->list_type == LIST_NATIVE_BUFFER) {
+                Expression *size = s->value->arguments;
+                if (!size || size->next || size->argument_label)
+                    fail("NativeBuffer constructor expects one positional size");
+                arguments = temporary(expect(size, INTEGER)).code;
+            } else {
+                arguments = constructor_arguments(class_type, s->list_type, s->value->arguments);
+            }
             bind(name, OBJECT);
             locals->class_type = class_type;
             locals->list_type = s->list_type;
             fprintf(output, "    VoOwner %s;\n", owner_name);
-            if (s->list_type < 0)
+            if (s->list_type == LIST_NATIVE_BUFFER)
+                fprintf(output, "    VoNativeBuffer *%s = vo_native_buffer_new(&%s, %s);\n",
+                        c_name("vo_v_", name), owner_name, arguments);
+            else if (s->list_type < 0)
                 fprintf(output, "    VoValueMap *%s = vo_map_new_owner(&%s, &vo_map_type_%d);\n",
                         c_name("vo_v_", name), owner_name, -s->list_type);
             else if (s->list_type >= LIST_WEAK)
@@ -4197,7 +4365,8 @@ static void lower_program_functions(void) {
         if (!*next_class) {
             Function *function = *next_function;
             locate(function->name);
-            lower_function(function);
+            if (!function->external && !function->builtin_file)
+                lower_function(function);
             next_function = &function->next;
             continue;
         }
@@ -4219,7 +4388,7 @@ static void lower_program_functions(void) {
     current_function = NULL;
 }
 
-void emit_program(FILE *destination) {
+void emit_program(FILE *destination, FILE *external_declarations, FILE *external_symbols) {
     /* Lowering can discover closure classes, callback adapters, and generic
        specializations; all are needed by the declaration section. */
     FILE *bodies;
@@ -4229,6 +4398,25 @@ void emit_program(FILE *destination) {
     bodies = open_function_output();
     output = bodies;
     lower_program_functions();
+    for (Function *function = functions; function; function = function->next) {
+        if (function->external && !external_declarations) {
+            emit_static_initializers();
+            locate(function->name);
+            fail("external functions are not available until C header and library validation is implemented");
+        }
+        if (function->external) {
+            output = external_declarations;
+            fputs("extern ", output);
+            signature(function);
+            fputs(";\n", output);
+            fprintf(external_symbols, "%s %u %d\n", function->name.text,
+                    parameter_count(function), function->external_called);
+        }
+    }
+    if (external_declarations && (fflush(external_declarations) || ferror(external_declarations) ||
+                                  fflush(external_symbols) || ferror(external_symbols)))
+        fail("could not write external declarations");
+    output = bodies;
     body_size = ftell(bodies);
     if (body_size < 0 || fflush(bodies) || ferror(bodies))
         fail("could not write temporary C output");
@@ -4251,6 +4439,11 @@ void emit_program(FILE *destination) {
     fputc('\n', output);
     fputs(vo4_embedded_runtime, output);
     fputs(vo4_runtime, output);
+    for (Function *function = functions; function; function = function->next)
+        if (function->builtin_file) {
+            fputs(vo4_file_runtime, output);
+            break;
+        }
     if (map_types)
         fputs(vo4_map_runtime, output);
     for (StructType *structure = struct_layouts; structure; structure = structure->layout_next) {
@@ -4333,6 +4526,8 @@ void emit_program(FILE *destination) {
     }
     emit_static_declarations();
     for (Function *function = functions; function; function = function->next) {
+        if (function->builtin_file)
+            continue;
         signature(function);
         fputs(";\n", output);
     }

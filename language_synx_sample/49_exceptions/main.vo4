@@ -1,0 +1,22 @@
+exception InvalidQuantity {
+    int64 v_quantity;
+}
+
+int64 doubleQuantity(int64 v_quantity) {
+    if (v_quantity < 0) {
+        throw InvalidQuantity(v_quantity);
+    }
+    return v_quantity x 2;
+}
+
+void main() {
+    try {
+        print(doubleQuantity(21));
+        print(doubleQuantity(-1));
+    } catch (InvalidQuantity v_error) {
+        print("Invalid quantity:");
+        print(v_error.v_quantity);
+    } finally {
+        print("Finished");
+    }
+}

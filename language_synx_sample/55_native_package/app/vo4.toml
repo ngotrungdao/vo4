@@ -1,0 +1,6 @@
+[package]
+name = "nativeapp"
+kind = "application"
+
+[dependencies]
+native_math = { path = "../native_math" }

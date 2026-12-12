@@ -1,0 +1,42 @@
+struct OrderLine {
+    string v_product;
+    int64 v_unitCents;
+    int64 v_quantity;
+}
+
+exception InvalidOrder {
+    string v_product;
+}
+
+int64 lineTotal(OrderLine v_line) {
+    if (v_line.v_unitCents < 0 || v_line.v_quantity <= 0) {
+        throw InvalidOrder(v_line.v_product);
+    }
+    return v_line.v_unitCents x v_line.v_quantity;
+}
+
+void main() {
+    List<OrderLine> s_lines = new List<OrderLine>();
+    s_lines.add(OrderLine("tea", 250, 2));
+    s_lines.add(OrderLine("coffee", 375, 1));
+
+    int64 v_subtotal = 0;
+    for (OrderLine v_line in s_lines) {
+        int64 v_total = lineTotal(v_line);
+        print(v_line.v_product);
+        print(v_total);
+        v_subtotal = v_subtotal + v_total;
+    }
+    int64 v_shipping = 125;
+    print("Subtotal in cents:");
+    print(v_subtotal);
+    print("Total in cents:");
+    print(v_subtotal + v_shipping);
+
+    try {
+        lineTotal(OrderLine("invalid", 100, 0));
+    } catch (InvalidOrder v_error) {
+        print("Invalid order line:");
+        print(v_error.v_product);
+    }
+}

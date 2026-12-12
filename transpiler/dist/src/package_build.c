@@ -31,6 +31,8 @@ struct Package {
     ModuleDir *modules;
     Package **deps;
     size_t dep_count;
+    size_t lock_id;
+    size_t native_index;
     int loading;
     Package *next;
 };
@@ -259,6 +261,8 @@ static Package *load_package(Graph *g, const wchar_t *path) {
         return NULL;
     }
     p->root = root;
+    p->lock_id = SIZE_MAX;
+    p->native_index = SIZE_MAX;
     p->loading = 1;
     p->next = g->packages;
     g->packages = p;
@@ -302,8 +306,17 @@ static Package *load_package(Graph *g, const wchar_t *path) {
         qsort(sorted, (size_t)deps.u.tab.size, sizeof(*sorted), compare_deps);
         for (int i = 0; i < deps.u.tab.size; i++) {
             toml_datum_t d = sorted[i].value;
-            toml_datum_t field = toml_get(d, "path");
-            wchar_t *rel = wide(field.u.str.ptr);
+            Vo4Dependency spec;
+            if (!vo4_parse_dependency(&spec, d, p->manifest_path, sorted[i].name)) {
+                free(sorted);
+                return NULL;
+            }
+            if (spec.git) {
+                fprintf(stderr, "%s: Git dependencies are not yet supported\n", p->manifest_path);
+                free(sorted);
+                return NULL;
+            }
+            wchar_t *rel = wide(spec.path);
             wchar_t *dep_path = rel && relative_path(rel) ? join(root, rel) : NULL;
             free(rel);
             if (!dep_path) {
@@ -459,6 +472,190 @@ static void free_graph(Graph *g) {
     }
 }
 
+static void order_packages(Package *p, Package **ordered, size_t *count) {
+    if (p->lock_id != SIZE_MAX)
+        return;
+    p->lock_id = *count;
+    ordered[(*count)++] = p;
+    for (size_t i = 0; i < p->dep_count; i++)
+        order_packages(p->deps[i], ordered, count);
+}
+
+static int write_string(FILE *file, const char *text) {
+    if (fputc('"', file) == EOF)
+        return 0;
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        if (*p == '"' || *p == '\\') {
+            if (fputc('\\', file) == EOF || fputc(*p, file) == EOF)
+                return 0;
+        } else if (*p < 0x20 || *p == 0x7f) {
+            if (fprintf(file, "\\u%04x", (unsigned)*p) < 0)
+                return 0;
+        } else if (fputc(*p, file) == EOF) {
+            return 0;
+        }
+    }
+    return fputc('"', file) != EOF;
+}
+
+static int write_local_lock(FILE *file, Graph *graph, Package *root) {
+    size_t count = 0, capacity = 0;
+    for (Package *p = graph->packages; p; p = p->next)
+        capacity++;
+    Package **packages = calloc(capacity, sizeof(*packages));
+    if (!packages)
+        return 0;
+    order_packages(root, packages, &count);
+    int ok = fprintf(file, "format = 1\n") >= 0;
+    for (size_t i = 0; ok && i < count; i++) {
+        Package *p = packages[i];
+        ok = fprintf(file, "\n[[packages]]\nid = %llu\nname = ",
+                     (unsigned long long)i) >= 0 &&
+             write_string(file, p->manifest.name) &&
+             fputs("\nkind = ", file) != EOF &&
+             write_string(file, p->manifest.kind) && fputc('\n', file) != EOF;
+        for (size_t j = 0; ok && j < p->dep_count; j++) {
+            Package *dep = p->deps[j];
+            toml_datum_t item = toml_get(p->manifest.dependencies, dep->manifest.name);
+            toml_datum_t path = toml_get(item, "path");
+            if (path.type != TOML_STRING) {
+                fputs("cannot lock an unsupported dependency\n", stderr);
+                ok = 0;
+                break;
+            }
+            ok = fprintf(file, "\n[[edges]]\nfrom = %llu\nto = %llu\nname = ",
+                         (unsigned long long)i, (unsigned long long)dep->lock_id) >= 0 &&
+                 write_string(file, dep->manifest.name) &&
+                 fputs("\npath = ", file) != EOF &&
+                 write_string(file, path.u.str.ptr) && fputc('\n', file) != EOF;
+        }
+    }
+    free(packages);
+    return ok;
+}
+
+static int lock_equal(toml_datum_t a, toml_datum_t b) {
+    if (a.type != b.type)
+        return 0;
+    if (a.type == TOML_INT64)
+        return a.u.int64 == b.u.int64;
+    if (a.type == TOML_STRING)
+        return a.u.str.len == b.u.str.len &&
+               !memcmp(a.u.str.ptr, b.u.str.ptr, (size_t)a.u.str.len);
+    if (a.type == TOML_ARRAY) {
+        if (a.u.arr.size != b.u.arr.size)
+            return 0;
+        for (int i = 0; i < a.u.arr.size; i++)
+            if (!lock_equal(a.u.arr.elem[i], b.u.arr.elem[i]))
+                return 0;
+        return 1;
+    }
+    if (a.type == TOML_TABLE) {
+        if (a.u.tab.size != b.u.tab.size)
+            return 0;
+        for (int i = 0; i < a.u.tab.size; i++) {
+            int j;
+            for (j = 0; j < b.u.tab.size; j++)
+                if (a.u.tab.len[i] == b.u.tab.len[j] &&
+                    !memcmp(a.u.tab.key[i], b.u.tab.key[j], (size_t)a.u.tab.len[i]))
+                    break;
+            if (j == b.u.tab.size || !lock_equal(a.u.tab.value[i], b.u.tab.value[j]))
+                return 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static int local_lock(Graph *graph, Package *root, int update, int locked) {
+    wchar_t temporary[MAX_PATH] = L"";
+    wchar_t *path = join(root->root, L"vo4.lock");
+    FILE *file = NULL;
+    char *expected = NULL, *actual = NULL;
+    int expected_length = 0, actual_length = 0, ok = 0;
+    if (!path) {
+        fputs("cannot allocate lockfile path\n", stderr);
+        goto cleanup;
+    }
+    DWORD attrs = GetFileAttributesW(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND) {
+            fprintf(stderr, "cannot access vo4.lock (Windows error %lu)\n", error);
+            goto cleanup;
+        }
+        if (!update && !locked) {
+            ok = 1;
+            goto cleanup;
+        }
+        if (locked) {
+            fputs("vo4.lock is missing; run vo4c update\n", stderr);
+            goto cleanup;
+        }
+    } else if (attrs & FILE_ATTRIBUTE_DIRECTORY) {
+        fputs("vo4.lock must be a file\n", stderr);
+        goto cleanup;
+    }
+    if (!GetTempFileNameW(root->root, L"vol", 0, temporary) ||
+        !(file = _wfopen(temporary, L"wb"))) {
+        fputs("cannot create temporary lockfile\n", stderr);
+        goto cleanup;
+    }
+    if (!write_local_lock(file, graph, root)) {
+        fputs("cannot write temporary lockfile\n", stderr);
+        goto cleanup;
+    }
+    if (fclose(file)) {
+        file = NULL;
+        fputs("cannot finish temporary lockfile\n", stderr);
+        goto cleanup;
+    }
+    file = NULL;
+    if (update) {
+        if (!MoveFileExW(temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            fprintf(stderr, "cannot replace vo4.lock (Windows error %lu)\n", GetLastError());
+            goto cleanup;
+        }
+        temporary[0] = 0;
+        if (puts("updated vo4.lock") == EOF || fflush(stdout)) {
+            fputs("updated vo4.lock but could not report success\n", stderr);
+            goto cleanup;
+        }
+        ok = 1;
+        goto cleanup;
+    }
+    expected = read_file(temporary, &expected_length);
+    actual = read_file(path, &actual_length);
+    if (!expected || !actual) {
+        fputs("cannot read vo4.lock or its expected graph\n", stderr);
+        goto cleanup;
+    }
+    toml_result_t expected_doc = toml_parse(expected, expected_length);
+    toml_result_t actual_doc = toml_parse(actual, actual_length);
+    if (!expected_doc.ok) {
+        fprintf(stderr, "cannot parse generated lockfile: %s\n", expected_doc.errmsg);
+    } else if (!actual_doc.ok) {
+        fprintf(stderr, "invalid vo4.lock: %s\n", actual_doc.errmsg);
+    } else if (!lock_equal(expected_doc.toptab, actual_doc.toptab)) {
+        fputs("vo4.lock is stale; run vo4c update\n", stderr);
+    } else {
+        ok = 1;
+    }
+    toml_free(expected_doc);
+    toml_free(actual_doc);
+cleanup:
+    if (file && fclose(file))
+        fputs("cannot close temporary lockfile\n", stderr);
+    if (*temporary && !DeleteFileW(temporary)) {
+        fprintf(stderr, "cannot remove temporary lockfile (Windows error %lu)\n", GetLastError());
+        ok = 0;
+    }
+    free(expected);
+    free(actual);
+    free(path);
+    return ok;
+}
+
 static int entry_sources(Graph *g, Package *p, const Vo4Source **entry_files, size_t *entry_count) {
     wchar_t *src = join(p->root, L"src");
     wchar_t *rel = p->manifest.entry ? wide(p->manifest.entry) : NULL;
@@ -516,14 +713,140 @@ static int entry_sources(Graph *g, Package *p, const Vo4Source **entry_files, si
     return ok;
 }
 
-int vo4_build_package(int (*build_executable)(const wchar_t *, const wchar_t *)) {
+typedef struct {
+    const wchar_t **headers, **libraries;
+    size_t header_count, library_count;
+} NativePaths;
+
+static void free_native_paths(NativePaths *paths) {
+    for (size_t i = 0; i < paths->header_count; i++)
+        free((void *)paths->headers[i]);
+    for (size_t i = 0; i < paths->library_count; i++)
+        free((void *)paths->libraries[i]);
+    free(paths->headers);
+    free(paths->libraries);
+}
+
+static void native_preorder(Package *p, Package **order, size_t *count) {
+    if (p->native_index != SIZE_MAX)
+        return;
+    p->native_index = *count;
+    order[(*count)++] = p;
+    for (size_t i = 0; i < p->dep_count; i++)
+        native_preorder(p->deps[i], order, count);
+}
+
+static int append_native_paths(Package *p, toml_datum_t entries, const char *field,
+                               const wchar_t ***paths, size_t *count) {
+    if (entries.type == TOML_UNKNOWN)
+        return 1;
+    for (int i = 0; i < entries.u.arr.size; i++) {
+        const char *item = entries.u.arr.elem[i].u.str.ptr;
+        wchar_t *rel = wide(item);
+        wchar_t *candidate = rel && relative_path(rel) ? join(p->root, rel) : NULL;
+        wchar_t *path = candidate ? canonical(candidate, 0) : NULL;
+        free(rel);
+        free(candidate);
+        if (!path || !inside(p->root, path)) {
+            fprintf(stderr, "%s: native.%s path '%s' must name a file inside the package\n",
+                    p->manifest_path, field, item);
+            free(path);
+            return 0;
+        }
+        int duplicate = 0;
+        for (size_t j = 0; j < *count; j++)
+            if (!wcscmp((*paths)[j], path)) {
+                duplicate = 1;
+                break;
+            }
+        if (duplicate) {
+            free(path);
+            continue;
+        }
+        if (*count == SIZE_MAX / sizeof(**paths)) {
+            free(path);
+            fputs("too many package native paths\n", stderr);
+            return 0;
+        }
+        const wchar_t **grown = realloc((void *)*paths, (*count + 1) * sizeof(**paths));
+        if (!grown) {
+            free(path);
+            fputs("out of memory collecting package native paths\n", stderr);
+            return 0;
+        }
+        *paths = grown;
+        (*paths)[(*count)++] = path;
+    }
+    return 1;
+}
+
+static int collect_native_paths(Graph *g, Package *root, NativePaths *paths) {
+    size_t total = 0, count = 0;
+    for (Package *p = g->packages; p; p = p->next)
+        total++;
+    Package **order = calloc(total, sizeof(*order));
+    size_t *incoming = calloc(total, sizeof(*incoming));
+    if (!order || !incoming) {
+        free(order);
+        free(incoming);
+        fputs("out of memory ordering package native paths\n", stderr);
+        return 0;
+    }
+    native_preorder(root, order, &count);
+    for (size_t i = 0; i < count; i++)
+        for (size_t j = 0; j < order[i]->dep_count; j++)
+            incoming[order[i]->deps[j]->native_index]++;
+    int ok = 1;
+    for (size_t processed = 0; processed < count; processed++) {
+        size_t i = 0;
+        while (i < count && incoming[i] != 0)
+            i++;
+        if (i == count) {
+            fputs("cannot order package native dependencies\n", stderr);
+            ok = 0;
+            break;
+        }
+        Package *p = order[i];
+        incoming[i] = SIZE_MAX;
+        if (!append_native_paths(p, p->manifest.native_headers, "headers", &paths->headers, &paths->header_count) ||
+            !append_native_paths(p, p->manifest.native_libraries, "libraries", &paths->libraries, &paths->library_count)) {
+            ok = 0;
+            break;
+        }
+        for (size_t j = 0; j < p->dep_count; j++)
+            incoming[p->deps[j]->native_index]--;
+    }
+    free(order);
+    free(incoming);
+    return ok;
+}
+
+typedef struct {
+    Vo4BuildNativePackage build;
+    const wchar_t *c_path, *exe_path;
+    NativePaths *paths;
+} PackageNativeBuild;
+
+static int validate_and_build(void *context, FILE *generated, FILE *declarations, FILE *symbols) {
+    PackageNativeBuild *build = context;
+    (void)generated;
+    return build->build(build->c_path, build->exe_path, declarations, symbols,
+                        build->paths->headers, build->paths->header_count,
+                        build->paths->libraries, build->paths->library_count);
+}
+
+int vo4_build_package(Vo4BuildNativePackage build_native,
+                      int locked, int offline, int update, const wchar_t *target) {
     Graph graph = {0};
+    NativePaths native_paths = {0};
     int status = 1, committed = 0;
-    wchar_t cwd[32768], temp_c[MAX_PATH] = L"", temp_exe[MAX_PATH] = L"";
+    wchar_t cwd[32768], temp_dir[MAX_PATH], temp_c[MAX_PATH] = L"", temp_exe[MAX_PATH] = L"";
+    wchar_t temp_declarations[MAX_PATH] = L"", temp_symbols[MAX_PATH] = L"";
     wchar_t *root = NULL, *build = NULL, *lock_path = NULL, *output = NULL, *name = NULL;
     HANDLE lock = INVALID_HANDLE_VALUE;
-    FILE *generated = NULL;
+    FILE *generated = NULL, *declarations = NULL, *symbols = NULL;
     char *display = NULL;
+    (void)offline;
     DWORD n = GetCurrentDirectoryW(32768, cwd);
     if (!n || n >= 32768 || !(root = canonical(cwd, 1)) ||
         !(build = join(root, L"build")) || !(lock_path = join(build, L".vo4-build.lock"))) {
@@ -546,6 +869,18 @@ int vo4_build_package(int (*build_executable)(const wchar_t *, const wchar_t *))
         goto cleanup;
     if (strcmp(p->manifest.kind, "application")) {
         fprintf(stderr, "%s: standalone library builds are not supported\n", p->manifest_path);
+        goto cleanup;
+    }
+    if (!collisions(&graph))
+        goto cleanup;
+    if (update && target) {
+        fputs("targeted dependency updates are not yet supported\n", stderr);
+        goto cleanup;
+    }
+    if (!local_lock(&graph, p, update, locked))
+        goto cleanup;
+    if (update) {
+        status = 0;
         goto cleanup;
     }
     name = wide(p->manifest.name);
@@ -582,19 +917,28 @@ int vo4_build_package(int (*build_executable)(const wchar_t *, const wchar_t *))
                 p->manifest_path, GetLastError());
         goto cleanup;
     }
-    if (!collisions(&graph))
-        goto cleanup;
     const Vo4Source *entry = NULL;
     size_t entry_count = 0;
     if (!entry_sources(&graph, p, &entry, &entry_count))
         goto cleanup;
-    if (!GetTempFileNameW(build, L"voc", 0, temp_c) ||
+    if (!collect_native_paths(&graph, p, &native_paths))
+        goto cleanup;
+    DWORD temp_length = GetTempPathW(MAX_PATH, temp_dir);
+    if (!temp_length || temp_length >= MAX_PATH ||
+        !GetTempFileNameW(temp_dir, L"voc", 0, temp_c) ||
+        !GetTempFileNameW(temp_dir, L"vod", 0, temp_declarations) ||
+        !GetTempFileNameW(temp_dir, L"vos", 0, temp_symbols) ||
         !GetTempFileNameW(build, L"vox", 0, temp_exe) ||
-        !(generated = _wfopen(temp_c, L"w+b"))) {
+        !(generated = _wfopen(temp_c, L"w+b")) ||
+        !(declarations = _wfopen(temp_declarations, L"w+b")) ||
+        !(symbols = _wfopen(temp_symbols, L"w+b"))) {
         fputs("cannot create temporary build files\n", stderr);
         goto cleanup;
     }
-    if (!vo4_generate_scoped_project(entry, entry_count, generated, 1, p, resolve_module, load_module, &graph))
+    PackageNativeBuild native = {build_native, temp_c, temp_exe, &native_paths};
+    if (!vo4_generate_scoped_native_project(entry, entry_count, generated, 1, p, resolve_module,
+                                             load_module, &graph, declarations, symbols,
+                                             validate_and_build, &native))
         goto cleanup;
     if (fclose(generated)) {
         generated = NULL;
@@ -602,10 +946,18 @@ int vo4_build_package(int (*build_executable)(const wchar_t *, const wchar_t *))
         goto cleanup;
     }
     generated = NULL;
-    if (!build_executable(temp_c, temp_exe)) {
-        fputs("backend failed to build package\n", stderr);
+    if (fclose(declarations)) {
+        declarations = NULL;
+        fputs("cannot finish temporary declaration file\n", stderr);
         goto cleanup;
     }
+    declarations = NULL;
+    if (fclose(symbols)) {
+        symbols = NULL;
+        fputs("cannot finish temporary symbol file\n", stderr);
+        goto cleanup;
+    }
+    symbols = NULL;
     display = utf8(output);
     if (!display) {
         fputs("cannot display executable path\n", stderr);
@@ -625,8 +977,20 @@ int vo4_build_package(int (*build_executable)(const wchar_t *, const wchar_t *))
 cleanup:
     if (generated)
         fclose(generated);
+    if (declarations)
+        fclose(declarations);
+    if (symbols)
+        fclose(symbols);
     if (*temp_c && !DeleteFileW(temp_c)) {
         fprintf(stderr, "cannot remove temporary C file (Windows error %lu)\n", GetLastError());
+        status = 1;
+    }
+    if (*temp_declarations && !DeleteFileW(temp_declarations)) {
+        fprintf(stderr, "cannot remove temporary declaration file (Windows error %lu)\n", GetLastError());
+        status = 1;
+    }
+    if (*temp_symbols && !DeleteFileW(temp_symbols)) {
+        fprintf(stderr, "cannot remove temporary symbol file (Windows error %lu)\n", GetLastError());
         status = 1;
     }
     if (*temp_exe && !DeleteFileW(temp_exe)) {
@@ -648,6 +1012,7 @@ cleanup:
     free(lock_path);
     free(build);
     free(root);
+    free_native_paths(&native_paths);
     free_graph(&graph);
     return status;
 }

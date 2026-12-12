@@ -151,7 +151,9 @@ static int reserved_name(const char *name) {
         equal(name, "null") || equal(name, "if") || equal(name, "else") ||
         equal(name, "while") || equal(name, "for") || equal(name, "in") ||
         equal(name, "break") || equal(name, "continue") ||
-        equal(name, "class") || equal(name, "new") || equal(name, "List") ||
+        equal(name, "class") || equal(name, "new") || equal(name, "List") || equal(name, "NativeBuffer") ||
+        equal(name, "NativeResource") || equal(name, "nativeresource") ||
+        equal(name, "nativebuffer") || equal(name, "c_int") || equal(name, "c_size_t") ||
         equal(name, "Map") || equal(name, "Set") ||
         equal(name, "this") || equal(name, "constructor") || equal(name, "extends") ||
         equal(name, "super") || equal(name, "protected") || equal(name, "virtual") ||
@@ -159,7 +161,8 @@ static int reserved_name(const char *name) {
         equal(name, "implements") || equal(name, "struct") || equal(name, "required") ||
         equal(name, "module") || equal(name, "import") || equal(name, "public") || equal(name, "as") ||
         equal(name, "enum") || equal(name, "switch") || equal(name, "case") ||
-        equal(name, "default") || equal(name, "static") || equal(name, "is");
+        equal(name, "default") || equal(name, "static") || equal(name, "is") ||
+        equal(name, "extern") || equal(name, "unsafe");
 }
 
 int vo4_valid_module_name(const char *name) {
@@ -217,6 +220,8 @@ static Type parse_type(Parser *p) {
         type = p->generic_signature_probe && name.generic_type ? INTEGER : intern_struct(name)->type;
     }
     if (take(p, "?")) {
+        if (type == NATIVE_PTR)
+            fail("NativePtr is already nullable");
         type = nullable_type(type);
         if (!type)
             fail("only primitives, strings, and enums can be marked nullable");
@@ -227,9 +232,19 @@ static Type parse_type(Parser *p) {
 static Token parse_object_type(Parser *p, int *list_type) {
     *list_type = LIST_NONE;
     Token declaration = p->token;
+    if (take(p, "NativeBuffer")) {
+        *list_type = LIST_NATIVE_BUFFER;
+        return declaration;
+    }
+    if (take(p, "NativeResource")) {
+        *list_type = LIST_NATIVE_RESOURCE;
+        return declaration;
+    }
     if (take(p, "Set")) {
         require(p, "<");
         Type key = parse_type(p);
+        if (key == NATIVE_PTR)
+            fail("native pointers cannot be stored in collections");
         require(p, ">");
         *list_type = intern_map_type(declaration, key, VOID, (Token){0});
         return declaration;
@@ -249,6 +264,8 @@ static Token parse_object_type(Parser *p, int *list_type) {
         } else {
             value = parse_type(p);
         }
+        if (key == NATIVE_PTR || value == NATIVE_PTR)
+            fail("native pointers cannot be stored in collections");
         require(p, ">");
         if (value == VOID)
             fail("map values cannot have type void");
@@ -274,6 +291,8 @@ static Token parse_object_type(Parser *p, int *list_type) {
         element = parse_named_type(p);
     } else {
         Type value_type = parse_type(p);
+        if (value_type == NATIVE_PTR)
+            fail("native pointers cannot be stored in collections");
         if (value_type == VOID)
             fail("list elements cannot have type void");
         *list_type = LIST_VALUE_BASE + value_type;
@@ -386,6 +405,8 @@ static TypeArgument *parse_type_list(Parser *p) {
             locate(name);
             fail("generic type arguments must be value or object types");
         }
+        if (argument->type == NATIVE_PTR)
+            fail("native pointers cannot be used as generic type arguments");
         *tail = argument;
         tail = &argument->next;
     } while (take(p, ","));
@@ -593,7 +614,10 @@ static Function *parse_lambda(Parser *p) {
     name.text = symbol;
     function->name = name;
     function->type = INVALID;
+    unsigned unsafe_depth = p->unsafe_depth;
+    p->unsafe_depth = 0;
     parse_function_body(p, function, 0);
+    p->unsafe_depth = unsafe_depth;
     return function;
 }
 
@@ -642,6 +666,7 @@ Expression *parse_expression(Parser *p, int minimum, int depth) {
             Expression *callee = expression;
             expression = allocate(sizeof(*expression));
             expression->kind = CALL;
+            expression->unsafe_context = p->unsafe_depth != 0;
             expression->token = callee->token;
             expression->token.qualified = selective_module(p->unit, expression->token.text);
             expression->left = callee;
@@ -662,6 +687,7 @@ Expression *parse_expression(Parser *p, int minimum, int depth) {
             advance(p);
             require(p, "(");
             field->kind = CALL;
+            field->unsafe_context = p->unsafe_depth != 0;
             field->token = expression->token;
             field->left = expression;
             field->weak_access = 1;
@@ -690,6 +716,7 @@ Expression *parse_expression(Parser *p, int minimum, int depth) {
             if (take(p, "(")) {
                 field->kind = module ? CALL : METHOD;
                 if (module) {
+                    field->unsafe_context = p->unsafe_depth != 0;
                     field->token.qualified = module;
                     field->left = NULL;
                 }
@@ -776,6 +803,10 @@ static void parse_binding(Parser *p, Binding *binding, int allow_embedded) {
     } else {
         binding->type = WEAK;
         binding->class_name = parse_object_type(p, &binding->list_type);
+        if (binding->list_type == LIST_NATIVE_BUFFER)
+            fail("NativeBuffer is currently supported only as a strong local");
+        if (binding->list_type == LIST_NATIVE_RESOURCE)
+            fail("NativeResource is currently supported only as a strong local");
         binding->name = parse_name(p, 0).text;
         if (!binding->list_type && has_prefix(binding->name, 'v')) {
             binding->type = p->generic_signature_probe && binding->class_name.generic_type ?
@@ -795,6 +826,10 @@ static void parse_object_local(Parser *p, Statement *node) {
     node->class_name = parse_object_type(p, &node->list_type);
     node->token = parse_name(p, 0);
     name = node->token.text;
+    if (node->list_type == LIST_NATIVE_BUFFER && !has_prefix(name, 's'))
+        fail("NativeBuffer is currently supported only as a strong local");
+    if (node->list_type == LIST_NATIVE_RESOURCE && !has_prefix(name, 's'))
+        fail("NativeResource is currently supported only as a strong local");
     if (!node->list_type && has_prefix(name, 'v')) {
         node->kind = DECLARE;
         node->type = intern_struct(node->class_name)->type;
@@ -874,7 +909,13 @@ static void parse_switch_statement(Parser *p, Statement *node, int depth) {
 static Statement *parse_statement(Parser *p, int depth) {
     Statement *node = allocate(sizeof(*node));
     node->token = p->token;
-    if (equal(p->token.text, "{")) {
+    if (take(p, "unsafe")) {
+        node->kind = BLOCK;
+        node->unsafe_block = 1;
+        p->unsafe_depth++;
+        node->body = parse_block(p, depth + 1);
+        p->unsafe_depth--;
+    } else if (equal(p->token.text, "{")) {
         node->kind = BLOCK;
         node->body = parse_block(p, depth + 1);
     } else if (take(p, "try")) {
@@ -1040,6 +1081,84 @@ static Function *parse_function(Parser *p, Class *owner, int constructor, int ab
     return function;
 }
 
+static int portable_c_name(const char *name) {
+    static const char *keywords[] = {
+        "auto", "break", "case", "char", "const", "continue", "default", "do", "double",
+        "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long",
+        "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct",
+        "switch", "typedef", "union", "unsigned", "void", "volatile", "while",
+        "_Bool", "_Complex", "_Imaginary"
+    };
+    for (const unsigned char *c = (const unsigned char *)name; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+              (*c >= '0' && *c <= '9') || *c == '_'))
+            return 0;
+    for (size_t i = 0; i < sizeof(keywords) / sizeof(keywords[0]); i++)
+        if (equal(name, keywords[i]))
+            return 0;
+    return 1;
+}
+
+static Type parse_external_type(Parser *p, int result) {
+    if (take(p, "c_int"))
+        return C_INT;
+    if (take(p, "c_size_t"))
+        return C_SIZE_T;
+    if (!result && take(p, "const")) {
+        require(p, "nativebuffer");
+        return NATIVE_CONST_BUFFER_ARG;
+    }
+    if (!result && equal(p->token.text, "cstring")) {
+        advance(p);
+        return CSTRING;
+    }
+    if (!result && equal(p->token.text, "nativebuffer")) {
+        advance(p);
+        return NATIVE_BUFFER_ARG;
+    }
+    if (!result && take(p, "nativeresource"))
+        return NATIVE_RESOURCE_ARG;
+    Type type = type_of(p->token.text);
+    if (type != INTEGER && type != FLOAT && type != FLOAT32 && type != NATIVE_PTR &&
+        !(result && type == VOID))
+        fail("external %s type must be %s", result ? "result" : "parameter",
+             result ? "int64, float32, float64, NativePtr, c_int, c_size_t, or void" :
+                      "int64, float32, float64, NativePtr, c_int, c_size_t, cstring, nativebuffer, const nativebuffer, or nativeresource");
+    advance(p);
+    return type;
+}
+
+static Function *parse_external(Parser *p) {
+    Function *function = allocate(sizeof(*function));
+    function->external = 1;
+    require(p, "\"C\"");
+    function->external_result = parse_external_type(p, 1);
+    function->type = function->external_result == C_INT || function->external_result == C_SIZE_T ?
+                     INTEGER : function->external_result;
+    function->name = parse_name(p, 0);
+    if (!portable_c_name(function->name.text)) {
+        locate(function->name);
+        fail("external function name '%s' must be a portable C identifier", function->name.text);
+    }
+    Binding **parameter = &function->parameters;
+    require(p, "(");
+    if (!take(p, ")")) {
+        for (;;) {
+            *parameter = allocate(sizeof(**parameter));
+            (*parameter)->type = parse_external_type(p, 0);
+            (*parameter)->name = parse_name(p, 1).text;
+            parameter = &(*parameter)->next;
+            if (take(p, ")"))
+                break;
+            require(p, ",");
+            if (take(p, ")"))
+                break;
+        }
+    }
+    require(p, ";");
+    return function;
+}
+
 static int starts_method(Parser *p) {
     Parser lookahead = *p;
     if (p->token.kind != NAME)
@@ -1113,6 +1232,10 @@ static void parse_class_body(Parser *p, Class *class_type) {
                     field->initializer = parse_expression(p, 1, 0);
             } else {
                 field->class_name = parse_object_type(p, &field->list_type);
+                if (field->list_type == LIST_NATIVE_BUFFER)
+                    fail("NativeBuffer is currently supported only as a strong local");
+                if (field->list_type == LIST_NATIVE_RESOURCE)
+                    fail("NativeResource is currently supported only as a strong local");
                 field->name = parse_name(p, 0).text;
                 if (has_prefix(field->name, 's')) {
                     field->type = OBJECT;
@@ -1135,6 +1258,8 @@ static void parse_class_body(Parser *p, Class *class_type) {
         field->protected_member = protected_member;
         if (field->type == VOID)
             fail("field cannot have type void");
+        if (field->type == NATIVE_PTR)
+            fail("native pointers cannot be stored in class fields");
         require(p, ";");
         for (Binding *previous = field->static_member ? class_type->static_fields : class_type->fields;
              previous; previous = previous->next)
@@ -1508,13 +1633,20 @@ static void parse_headers(Parser *p) {
     p->unit->module = module_named(name);
     while (take(p, "import")) {
         Token import_name = parse_name(p, 0);
+        int builtin = 0;
+        if (equal(import_name.text, "builtin") && take(p, ".")) {
+            import_name = parse_name(p, 0);
+            if (!equal(import_name.text, "filesystem"))
+                fail("unknown built-in module '%s'", import_name.text);
+            builtin = 1;
+        }
         if (!name.text[0])
             fail("import requires a module declaration");
-        if (equal(import_name.text, name.text))
+        if (!builtin && equal(import_name.text, name.text))
             fail("module '%s' cannot import itself", name.text);
         ModuleImport *entry = allocate(sizeof(*entry));
         entry->name = import_name;
-        entry->module = module_import(import_name);
+        entry->module = builtin ? module_builtin_filesystem(import_name) : module_import(import_name);
         entry->next = p->unit->imports;
         p->unit->imports = entry;
         if (take(p, "{")) {
@@ -2004,6 +2136,13 @@ void parse_program(Parser *p) {
     parse_headers(p);
     while (p->token.kind != END) {
         int exported = take(p, "public");
+        if (take(p, "extern")) {
+            if (exported)
+                fail("external functions are private to their module");
+            *tail = parse_external(p);
+            tail = &(*tail)->next;
+            continue;
+        }
         if (take(p, "exception")) {
             parse_exception(p, exported);
             continue;

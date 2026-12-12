@@ -663,16 +663,57 @@ Place imports after the module declaration. Imports are file-local. Files in the
 | `import geometry;` | Public declarations qualified by `geometry`, such as `geometry.Point`. |
 | `import geometry as geo;` | Public declarations qualified by `geo`, such as `geo.Point`. The original qualifier requires its own import. |
 | `import geometry { Point, rectangle_area };` | The selected public declarations under their original names, such as `Point` and `rectangle_area(...)`. |
+| `import builtin.filesystem as fs;` | The built-in filesystem declarations qualified by `fs`. |
 
 A file can combine qualified and selective imports of the same module. Each import binding must have a unique name in the file. A selected name also cannot conflict with a top-level declaration in the importing module. A selective import requires at least one name and allows a trailing comma. Each selected name must identify a public declaration, even if it is unused. For an overloaded function, only its public overloads are callable from another module. Wildcard imports are unsupported.
 
 Top-level functions, classes, structs, and interfaces are module-internal unless declared `public`. A top-level name beginning with `_` stays private to its module and cannot be declared public. An underscore-prefixed class member stays private to its declaring class.
+
+### Built-in filesystem
+
+The Windows x64 compiler provides synchronous, potentially blocking bounded file reads and writes:
+
+```vo4
+module app;
+import builtin.filesystem as fs;
+
+void main() {
+    NativeBuffer s_bytes = new NativeBuffer(1024);
+    try {
+        int64 v_count = fs.readAt("data.bin", s_bytes, 0);
+        print(v_count);
+    } catch (fs.FileError v_error) {
+        print(v_error.v_operation);
+        print(v_error.v_code);
+    }
+}
+```
+
+`builtin.filesystem` is distinct from user modules, including a module named `filesystem` or `builtin`. The default qualifier is `filesystem`; aliases and selective imports also work. Imports still require a named module.
+
+`readAt` takes a UTF-8 `string` path, a strong local `NativeBuffer`, and a nonnegative `int64` byte offset. Arguments are evaluated left to right. It opens the file, seeks, reads at most the buffer capacity, and closes the handle before returning the `int64` byte count. Reads may be short; only the returned bytes are valid. A zero-capacity read returns zero on success, but does not establish EOF and still validates, opens, seeks, and closes the file. Concurrent changes are not a snapshot.
+
+Invalid UTF-8, embedded NUL, empty paths, negative offsets, directories, non-disk files, invalid write ranges, and Windows open, type, seek, read, write or close failures throw `filesystem.FileError`. Its fields are `string v_operation`, `int64 v_code`, `bool v_closeFailed`, and `int64 v_closeCode`. The operation is `path`, `offset`, `length`, `range`, `open`, `type`, `seek`, `read`, `write`, or `close`; codes are Windows error codes. Invalid lengths use `length` and `ERROR_INVALID_PARAMETER`; an offset-plus-length overflow uses `range` and `ERROR_ARITHMETIC_OVERFLOW`. If close also fails after another failure, the primary operation and code are preserved and the close fields report the secondary error. A close-only failure is reported as `close` and also sets the close fields. The read destination or file being written may already be modified on failure. Every acquired handle is closed once before reporting the result; a failed Windows close is reported, but the OS may not actually have released the handle. Out-of-memory remains a fatal runtime failure with cleanup.
+
+Text decoding, directory traversal, persistent file handles, async I/O and non-Windows implementations remain future work.
+
+#### Bounded writes
+
+`fs.writeAt(path, buffer, length, offset)` writes up to `length` bytes from a strong local `NativeBuffer` at a nonnegative byte offset. The length must be nonnegative and no greater than the buffer capacity; the offset plus length must fit in `int64`. Arguments are evaluated left to right. Invalid paths or ranges are catchable `fs.FileError`s and do not modify the file.
+
+The operation opens an **existing** file only, without creating or truncating it. It may extend the file; the contents of any gap created by writing beyond EOF are not guaranteed. The result is the number of bytes written, which can be less than requested. A zero-length write still validates, opens, seeks and closes the file, but does not establish that a nonzero write would succeed.
+
+Open, type, seek, write and close failures use the existing `fs.FileError` contract, preserving a secondary close error. Every acquired handle is closed once before returning or reporting an error; an OS close failure cannot guarantee that the OS released it. A failure may leave partial file changes and does not report a byte count. Writes are not atomic, do not provide a snapshot against concurrent changes, and do not guarantee durable storage. There is no fallible allocation while the file handle is live.
+
+File creation, truncation, flushing and persistent handles require separate designs.
 
 ### Package/build milestone
 
 Packages add a local-only layer over the directory-module and import rules above. Each package has a `vo4.toml` manifest and a required `src` directory at its root. A library may have an empty `src`; an application still requires its selected entry file. A package explicitly declares whether it is an application or a library.
 
 The Windows compiler supports `vo4c build` for application packages and their local library dependencies. Remote dependencies and standalone library builds are deferred.
+
+For local-only applications, `vo4c update` can create or refresh a `vo4.lock` graph. If one exists, builds reject dependency-graph changes until it is updated; local source edits do not make it stale. `vo4c build --locked` requires a current lockfile, and `--offline` is accepted for local-only builds. Targeted updates and Git dependency fetching are not yet implemented.
 
 Package names follow Vo4 module-identifier rules, including supported Unicode identifiers. Package and module names are case-sensitive; module declarations must match directory names exactly. The build tool reports an error if the host filesystem cannot represent or distinguish required names, including case-insensitive path conflicts, or if a required directory or output name is invalid.
 
@@ -761,6 +802,107 @@ public int64 rectangle_area(int64 v_width, int64 v_height) {
 ```
 
 Run `vo4c app/main.vo4` from the project root, or pass the path to the entry file from another directory.
+
+## Initial C interoperability milestone
+
+This milestone is **partially implemented**. The compiler parses external declarations, checks unsafe calls, validates supplied headers and native-library providers, emits C, and links native executables with the bundled Windows x64 TCC backend. Opaque native pointers, call-scoped C strings, fixed-size native buffers and local owned native resources are supported in source-file and package builds. It is the first step toward writing Vo4 tooling in Vo4; returned C strings, callbacks, structs, additional platform-specific C types and broader resource ownership remain later work.
+
+An external declaration names a precompiled C function, and each call requires an explicit unsafe block:
+
+```vo4
+extern "C" int64 add(int64 v_a, int64 v_b);
+
+void main() {
+    unsafe {
+        int64 v_result = add(1, 2);
+        print(v_result);
+    }
+}
+```
+
+External declarations are module-private, non-generic, fixed-arity top-level functions using the platform's default C calling convention. The Vo4 name is the exact external C symbol and must be a portable ASCII C identifier; native symbol renaming and overloading are deferred. Other modules use ordinary public Vo4 wrappers. Declarations of the same C symbol in different modules must have matching signatures; conflicts are errors.
+
+Argument and result types include `int64` as C `int64_t`, `float32` as C `float`, `float64` as C `double`, and `NativePtr` as C `void *`; `void` is allowed as a result. External parameters may also use `cstring` for C `const char *`, `nativebuffer` for C `void *`, or `const nativebuffer` for C `const void *`. `bool` is deferred until its ABI is defined. Calls are direct and positional only, with no default arguments or callable values. Arguments evaluate left to right. Native calls are synchronous on the calling thread; bounded-worker integration is later work.
+
+External parameters and results may also use `c_int` for C `int` and `c_size_t` for C `size_t`. Both use `int64` values in Vo4 and are not ordinary Vo4 types. Arguments are checked before the native call: `c_int` must fit C `int`, and `c_size_t` must be nonnegative and fit C `size_t`. C `int` results convert to `int64`; a `size_t` result above `INT64_MAX` fails after the call, so native side effects are not undone. Conversion failures terminate explicitly with normal cleanup. Other platform-specific C types and full filesystem bindings remain future work.
+
+`NativePtr` is an inherently nullable, opaque, non-owning native address. It defaults to `null`, can be passed or returned by functions, and supports equality and null comparisons. It cannot be dereferenced, ordered, converted to an integer or managed reference, stored in fields or collections, used as a generic type argument, or captured by a closure. Its lifetime and any release required by the native API remain the caller's responsibility; the compiler does not validate the address or free it. `NativePtr?` is invalid because the type is already nullable.
+
+`cstring` is only an external parameter type, not a general Vo4 value or return type. Its argument must be a non-null Vo4 `string`. Each argument is copied to a separate NUL-terminated UTF-8 buffer for the duration of the synchronous call; embedded NUL causes an explicit runtime failure with normal cleanup. The C function must not retain, return, free, or use that temporary buffer after the call. Native code can violate this contract, so such calls remain `unsafe`. Returned C strings are deferred.
+
+`NativeBuffer` is currently a fixed-size, zero-initialized byte buffer held only by a strong local: `NativeBuffer s_data = new NativeBuffer(v_length);`. Its size is a nonnegative `int64`; `s_data.count()` returns that size. `s_data[v_index]` reads an `int64` in the range 0–255, and indexed assignment accepts an `int64` in that range. Invalid sizes, indexes and byte values cause explicit runtime failures with normal cleanup. The index is checked before evaluating the assigned value. Buffers cannot currently be returned, aliased, captured, stored in fields or collections, used as function parameters, resized or iterated.
+
+`nativebuffer` and `const nativebuffer` are external parameter types only. Both accept a strong `NativeBuffer` local and pass its address without copying for that synchronous unsafe call; lengths must be passed separately. The former maps to C `void *`; the latter maps to C `const void *` and native code must not modify the buffer during the call, including through another alias. A zero-length buffer still supplies a non-null address, but no bytes may be accessed. Native code must not free, retain or return either address, use it after the call, or access outside the buffer. These rules cannot be enforced inside native code. Custom alignment, resizing, asynchronous access and ownership transfer remain future work.
+
+`NativeResource` is a strong local that owns one native `void *` handle:
+
+```vo4
+extern "C" NativePtr native_open(cstring v_name);
+extern "C" void native_close(NativePtr v_handle);
+extern "C" c_int native_use(nativeresource v_handle);
+void main() {
+    unsafe {
+        NativeResource s_handle = new NativeResource(native_open("example"), native_close);
+        if (s_handle.isOpen()) {
+            print(native_use(s_handle));
+            s_handle.close();
+        }
+    }
+}
+```
+
+The constructor requires a direct external `NativePtr` factory call and an external release declaration with exactly one `NativePtr` parameter and a `void` result. The release name is a constructor-only declaration reference, not a callable value. Owner storage is allocated and tracked before the factory runs, and its result is registered immediately. A null result creates a closed resource. `isOpen()` checks it; `close()` invalidates it and releases an open handle once, and repeated close is harmless. Scope exit, return, exceptions and Vo4 runtime failures also release open handles. These operations do not guarantee flushing; releases that return errors are not supported.
+
+`nativeresource` is an external-only parameter mapped to C `void *`; it accepts an open strong `NativeResource` local and supplies a synchronous borrowed handle. Passing a closed resource fails explicitly with normal cleanup. Resource locals cannot be returned, aliased, captured, stored in fields or collections, or accessed asynchronously. Factories and borrowed calls require `unsafe`: the factory must return a uniquely owned handle, and native code must not retain, return, or release a borrowed handle or otherwise invalidate it. The release function must not fail, suspend, or re-enter Vo4. Such native contracts cannot be enforced by Vo4; crashes, contract violations and process termination are outside the cleanup guarantee. Other ownership forms and deferred physical release for asynchronous access remain future work.
+
+```vo4
+extern "C" int64 native_read(nativebuffer v_data, int64 v_length);
+extern "C" int64 native_write(const nativebuffer v_data, int64 v_length);
+void main() {
+    NativeBuffer s_data = new NativeBuffer(1024);
+    unsafe { print(native_read(s_data, s_data.count())); }
+    print(s_data[0]);
+    unsafe { print(native_write(s_data, s_data.count())); }
+}
+```
+
+```vo4
+extern "C" NativePtr native_open(cstring v_name);
+extern "C" void native_close(NativePtr v_handle);
+
+void main() {
+    unsafe {
+        NativePtr v_handle = native_open("example");
+        if (v_handle != null) { native_close(v_handle); }
+    }
+}
+```
+
+This example releases the native handle explicitly; `NativePtr` does not provide automatic or exception-safe resource cleanup.
+
+An `unsafe` block is a normal lexical block for scope, control flow and cleanup. It permits these external calls but does not disable Vo4 ownership rules or runtime checks. An enclosing unsafe block does not make a separately executed closure body unsafe. C can still crash, corrupt memory or block; a header cannot prove a binary matches its declaration.
+
+The source-file CLI accepts repeatable `--c-header` and `--native-lib` options for precompiled DLLs or compatible static libraries; compiling user-provided C sources is not part of this milestone. Each external function must be a real external function declared by a supplied header; when linking an executable, it must be provided by exactly one explicitly supplied native library. Missing declarations, incompatible signatures, missing providers and ambiguous providers are errors. Macros and `static inline` implementations cannot supply these functions. Users write Vo4 declarations explicitly; automatic header binding generation remains deferred.
+
+Compiling C source included in packages is deferred. Consider it later as an explicit opt-in feature, with its toolchain, reproducibility and trust rules designed before implementation.
+
+For example, `vo4c --c-header api.h --native-lib api.dll app.vo4` links an executable against a supplied DLL. Users deploy DLLs separately under the supplied filename; the compiler does not copy them. A static library is linked into the executable. `vo4c --emit-c --c-header api.h app.vo4` validates the declarations and compiles the generated C without linking before emitting it; it does not require native libraries. If `--native-lib` is supplied with `--emit-c`, the explicitly listed libraries must provide each external function exactly once.
+
+Package manifests may configure precompiled native inputs:
+
+```toml
+[native]
+headers = ["native/api.h"]
+libraries = ["native/api.a"]
+```
+
+Both fields are optional ordered arrays of nonempty file paths. Each path is relative to the declaring package and, after resolving symbolic links, must name a file inside that package. Absolute paths, missing files and paths escaping the package are errors. An application build collects inputs from the whole local dependency graph, including dependencies whose modules are not imported. Packages are ordered deterministically with each dependent before its dependencies, including shared dependencies; entries retain their manifest order within a package. Repeated paths are used once. All collected headers and libraries participate in the same declaration and provider checks as source-file builds. Package-native configuration and local file contents are not pinned by the current local graph lockfile. DLLs are not copied automatically.
+
+Provider inspection reads Windows x64 DLL exports and indexed archives of x64 ELF objects produced by the bundled TCC, without loading the libraries. Forwarded DLL exports and other archive formats are not yet supported. DLL export tables do not encode C signatures; inspection checks that an export is in an executable section but cannot prove it is callable or matches the header. Header validation treats TCC warnings as errors. Header paths must be representable by the bundled TCC backend, including via Windows short paths where available.
+
+Executable builds stage and lock the library bytes before validation and link those same snapshots, without loading the DLLs. Explicit providers take priority over same-named implicit CRT symbols, and the linked executable's imports are checked against the selected providers. Names defined by TCC's own startup or compiler runtime are rejected because overriding them would make startup or generated code unsafe. Repeated paths and hard links to the same library count once. Distinct DLLs with the same filename are rejected because Windows cannot distinguish their deployment names. DLL filenames must have an extension and be representable in the system code page used by TCC; Unicode parent directories are supported. Libraries are passed in the supplied order, so static-library dependencies must be ordered accordingly. Failed builds preserve any existing executable.
+
+The first supported and tested target is Windows with the bundled TCC backend. Other targets, including iOS, require their own toolchains and ABI validation. Broader native linking, platform and asynchronous rules remain as described in the FFI design.
 
 ## Enums and switch
 

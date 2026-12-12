@@ -1,0 +1,3 @@
+[package]
+name = "mathlib"
+kind = "library"

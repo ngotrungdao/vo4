@@ -1,0 +1,49 @@
+struct Delivery {
+    string v_product;
+    int64 v_quantity;
+}
+
+exception InvalidDelivery {
+    int64 v_quantity;
+}
+
+int64 checkedQuantity(int64 v_quantity) {
+    if (v_quantity < 0) {
+        throw InvalidDelivery(v_quantity);
+    }
+    return v_quantity;
+}
+
+void main() {
+    List<Delivery> s_deliveries = new List<Delivery>();
+    s_deliveries.add(Delivery("tea", 2));
+    s_deliveries.add(Delivery("coffee", 5));
+    s_deliveries.add(Delivery("tea", 1));
+
+    Map<string, int64> s_stock = new Map<string, int64>();
+    for (Delivery v_delivery in s_deliveries) {
+        int64 v_previous = s_stock[v_delivery.v_product] ?? 0;
+        s_stock[v_delivery.v_product] = v_previous + checkedQuantity(v_delivery.v_quantity);
+    }
+
+    Set<string> s_reorder = new Set<string>();
+    print("Stock:");
+    for (string v_product, int64 v_quantity in s_stock) {
+        print(v_product);
+        print(v_quantity);
+        if (v_quantity <= 3) {
+            s_reorder.add(v_product);
+        }
+    }
+    print("Reorder:");
+    for (string v_reorderProduct in s_reorder) {
+        print(v_reorderProduct);
+    }
+
+    try {
+        checkedQuantity(-1);
+    } catch (InvalidDelivery v_error) {
+        print("Rejected delivery:");
+        print(v_error.v_quantity);
+    }
+}

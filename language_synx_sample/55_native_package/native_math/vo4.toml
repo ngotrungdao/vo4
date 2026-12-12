@@ -1,0 +1,7 @@
+[package]
+name = "native_math"
+kind = "library"
+
+[native]
+headers = ["native/api.h"]
+libraries = ["native/api.a"]

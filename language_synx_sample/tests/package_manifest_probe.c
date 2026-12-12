@@ -92,7 +92,24 @@ int main(void) {
     const char *inline_valid =
         "[package]\nname = 'lib'\nkind = 'library'\n"
         "[dependencies]\nother = { path = '../other' }\n";
+    const char *native_valid =
+        "[package]\nname = 'lib'\nkind = 'library'\n"
+        "[native]\nheaders = ['include/api.h']\nlibraries = ['lib/api.a']\n";
+    const char *git_valid[] = {
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\n"
+        "lib = { git = 'https://example.test/lib.git', tag = 'v1.0', subdir = 'packages/lib' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\n"
+        "lib = { git = 'ssh://git@example.test/lib.git', rev = '0123456789abcdef0123456789abcdef01234567' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\n"
+        "lib = { git = 'git@example.test:org/lib.git', tag = 'v1' }\n"
+    };
     const char *bad[] = {
+        "native = 1\n[package]\nname = 'bad'\nkind = 'application'\n",
+        "[package]\nname = 'bad'\nkind = 'application'\n[native]\nheaders = 'api.h'\n",
+        "[package]\nname = 'bad'\nkind = 'application'\n[native]\nlibraries = ['']\n",
+        "[package]\nname = 'bad'\nkind = 'application'\n[native]\nheaders = [42]\n",
+        "[package]\nname = 'bad'\nkind = 'application'\n[native]\nheaders = [\"api\\u0000.h\"]\n",
+        "[package]\nname = 'bad'\nkind = 'application'\n[native]\nunknown = []\n",
         "[package]\nname = 'bad'\nkind = 'application'\nunknown = 1\n",
         "[package]\nname = 'bad'\nkind = 'library'\nentry = 'src/bad/main.vo4'\n",
         "[package]\nname = 'bad'\nkind = 7\n",
@@ -103,10 +120,24 @@ int main(void) {
         "[package]\nname = 'bad\xff'\nkind = 'application'\n",
         "[package]\nname = '\xc0\xaf'\nkind = 'application'\n",
         "[package]\nname = '\xed\xa0\x80'\nkind = 'application'\n",
-        "[package]\nname = '\xf4\x90\x80\x80'\nkind = 'application'\n"
+        "[package]\nname = '\xf4\x90\x80\x80'\nkind = 'application'\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'https://example.test/lib.git' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'https://example.test/lib.git', tag = 'v1', rev = '0123456789abcdef0123456789abcdef01234567' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { path = '../lib', git = 'https://example.test/lib.git', tag = 'v1' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'https://token@example.test/lib.git', tag = 'v1' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'https://example.test/lib.git?token=secret', tag = 'v1' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'file:///local/lib.git', tag = 'v1' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'ext::malicious', tag = 'v1' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'C:/local/lib', tag = 'v1' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'https://example.test/lib.git', rev = 'abc' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'https://example.test/lib.git', tag = '-bad' }\n",
+        "[package]\nname = 'app'\nkind = 'application'\n[dependencies]\nlib = { git = 'https://example.test/lib.git', tag = 'v1', subdir = '/escape' }\n"
     };
-    if (!accepts(valid, 1) || !accepts(inline_valid, 1))
+    if (!accepts(valid, 1) || !accepts(inline_valid, 1) || !accepts(native_valid, 1))
         return 1;
+    for (size_t i = 0; i < sizeof(git_valid) / sizeof(*git_valid); i++)
+        if (!accepts(git_valid[i], 1))
+            return 1;
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++)
         if (!accepts(bad[i], 0))
             return 1;

@@ -2,7 +2,11 @@
 #define VO4_PACKAGE_BUILD_H
 
 #include <wchar.h>
+#include <stdio.h>
 
-int vo4_build_package(int (*build_executable)(const wchar_t *, const wchar_t *));
+typedef int (*Vo4BuildNativePackage)(const wchar_t *, const wchar_t *, FILE *, FILE *,
+                                    const wchar_t **, size_t, const wchar_t **, size_t);
+int vo4_build_package(Vo4BuildNativePackage build_native,
+                      int locked, int offline, int update, const wchar_t *target);
 
 #endif

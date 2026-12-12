@@ -1,0 +1,6 @@
+module nativeapp;
+import native_math;
+
+void main() {
+    print(native_math.doubleValue(21));
+}

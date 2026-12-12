@@ -7,6 +7,8 @@
 #include <string.h>
 #include <wchar.h>
 #include "compiler.h"
+#include "native_headers.h"
+#include "native_libraries.h"
 #include "package_build.h"
 
 static int has_extension(const wchar_t *path, const wchar_t *extension) {
@@ -67,16 +69,19 @@ static int save_c(FILE *generated, const wchar_t *path) {
     return ok;
 }
 
-static int build_executable(const wchar_t *c_path, const wchar_t *exe_path) {
+static int build_executable_with_native(const wchar_t *c_path, const wchar_t *exe_path,
+                                        Vo4NativeSnapshots *snapshots) {
     static wchar_t backend[32768];
     static wchar_t command[32768];
-    wchar_t directory[MAX_PATH], input[MAX_PATH], binary[MAX_PATH];
+    wchar_t directory[MAX_PATH], input[MAX_PATH], binary[MAX_PATH], replacement[MAX_PATH] = L"";
+    wchar_t destination[32768];
     const wchar_t *input_leaf, *binary_leaf;
     wchar_t *leaf;
     DWORD length = GetModuleFileNameW(NULL, backend, sizeof(backend) / sizeof(*backend));
     STARTUPINFOW startup = {0};
     PROCESS_INFORMATION child;
     DWORD status = 1;
+    int ok = 0;
     if (!length || length >= sizeof(backend) / sizeof(*backend))
         return 0;
     leaf = wcsrchr(backend, L'\\');
@@ -94,10 +99,30 @@ static int build_executable(const wchar_t *c_path, const wchar_t *exe_path) {
     binary_leaf = wcsrchr(binary, L'\\') + 1;
     if (!CopyFileW(c_path, input, FALSE))
         goto cleanup;
-    if (_swprintf_c(command, sizeof(command) / sizeof(*command),
-                    L"\"%ls\" -std=c99 -Wl,--dynamicbase -o \"%ls\" -x c \"%ls\"",
-                    backend, binary_leaf, input_leaf) < 0)
-        goto cleanup;
+    int used = _swprintf_c(command, sizeof(command) / sizeof(*command),
+                           L"\"%ls\" -std=c99 -Wl,--dynamicbase %ls-o \"%ls\" -x c \"%ls\"",
+                           backend, snapshots ? L"-nostdlib " : L"", binary_leaf, input_leaf);
+    if (used < 0)
+        goto command_too_long;
+    if (snapshots) {
+        const wchar_t **arguments = vo4_snapshot_arguments(snapshots);
+        const wchar_t **runtime = vo4_native_runtime_arguments(snapshots);
+        int added = _swprintf_c(command + used, 32768 - (size_t)used, L" -x none");
+        if (added < 0)
+            goto command_too_long;
+        used += added;
+        for (size_t i = 0; i < vo4_snapshot_count(snapshots); i++) {
+            added = _swprintf_c(command + used, 32768 - (size_t)used, L" \"%ls\"", arguments[i]);
+            if (added < 0)
+                goto command_too_long;
+            used += added;
+        }
+        added = _swprintf_c(command + used, 32768 - (size_t)used,
+                            L" \"%ls\" \"%ls\" \"%ls\" \"%ls\"",
+                            runtime[0], runtime[3], runtime[1], runtime[2]);
+        if (added < 0)
+            goto command_too_long;
+    }
     startup.cb = sizeof(startup);
     if (!CreateProcessW(backend, command, NULL, NULL, FALSE, 0, NULL, directory, &startup, &child)) {
         fprintf(stderr, "could not start bundled TCC (Windows error %lu)\n", GetLastError());
@@ -107,14 +132,31 @@ static int build_executable(const wchar_t *c_path, const wchar_t *exe_path) {
         GetExitCodeProcess(child.hProcess, &status);
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
-    if (status == 0 && !MoveFileExW(binary, exe_path, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING)) {
+    if (status != 0 || (snapshots && !vo4_verify_native_link(snapshots, binary)))
+        goto cleanup;
+    length = GetFullPathNameW(exe_path, 32768, destination, NULL);
+    if (!length || length >= 32768 || !(leaf = wcsrchr(destination, L'\\')))
+        goto cleanup;
+    if (leaf == destination + 2 && destination[1] == L':')
+        leaf[1] = 0;
+    else
+        *leaf = 0;
+    if (!GetTempFileNameW(destination, L"vob", 0, replacement) ||
+        !CopyFileW(binary, replacement, FALSE) ||
+        !MoveFileExW(replacement, exe_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         fprintf(stderr, "could not save executable (Windows error %lu)\n", GetLastError());
-        status = 1;
+        goto cleanup;
     }
+    ok = 1;
+    goto cleanup;
+command_too_long:
+    fputs("native linker command exceeds the Windows command-line limit\n", stderr);
 cleanup:
     DeleteFileW(input);
     DeleteFileW(binary);
-    return status == 0;
+    if (*replacement)
+        DeleteFileW(replacement);
+    return ok;
 }
 
 static char *utf8_path(const wchar_t *path) {
@@ -221,33 +263,102 @@ static void release_sources(Vo4Source *sources, size_t count) {
     free(sources);
 }
 
+typedef struct NativeValidation {
+    const wchar_t *generated;
+    const wchar_t **headers;
+    size_t header_count;
+    const wchar_t **libraries;
+    size_t library_count;
+    int emit_only;
+    Vo4NativeSnapshots *snapshots;
+} NativeValidation;
+
+static int validate_native_output(void *context, FILE *generated, FILE *declarations, FILE *symbols) {
+    NativeValidation *native = context;
+    int has_native;
+    (void)generated;
+    if (!vo4_validate_native_headers(declarations, symbols, native->generated,
+                                     native->headers, native->header_count, &has_native))
+        return 0;
+    const wchar_t **libraries = native->libraries;
+    size_t library_count = native->library_count;
+    if (!native->emit_only && library_count) {
+        if (!vo4_snapshot_native_libraries(libraries, library_count, &native->snapshots))
+            return 0;
+        libraries = vo4_snapshot_paths(native->snapshots);
+        library_count = vo4_snapshot_count(native->snapshots);
+    }
+    if (!vo4_validate_native_libraries(symbols, libraries, library_count,
+                                       has_native && (!native->emit_only || native->library_count),
+                                       native->snapshots))
+        return 0;
+    if (native->snapshots && !vo4_prepare_native_runtime(native->snapshots, symbols))
+        return 0;
+    return 1;
+}
+
+static int build_native_package(const wchar_t *c_path, const wchar_t *exe_path,
+                                FILE *declarations, FILE *symbols,
+                                const wchar_t **headers, size_t header_count,
+                                const wchar_t **libraries, size_t library_count) {
+    NativeValidation native = {c_path, headers, header_count, libraries, library_count, 0, NULL};
+    int ok = validate_native_output(&native, NULL, declarations, symbols);
+    if (ok && !build_executable_with_native(c_path, exe_path, native.snapshots)) {
+        fputs("backend failed to build package\n", stderr);
+        ok = 0;
+    }
+    vo4_release_native_snapshots(native.snapshots);
+    return ok;
+}
+
 static int compile_file(int argc, wchar_t **argv) {
-    int emit_only = argc > 1 && wcscmp(argv[1], L"--emit-c") == 0;
-    int first = emit_only ? 2 : 1;
+    int emit_only = 0;
     int status = 1;
-    int end = argc;
+    int source_count = 0, header_count = 0, library_count = 0;
     wchar_t *c_path = NULL, *exe_path = NULL;
     const wchar_t *destination = NULL;
+    const wchar_t **inputs = NULL, **headers = NULL, **libraries = NULL;
     Vo4Source *sources = NULL;
     ProjectSources project = {0};
     wchar_t full_path[32768];
     wchar_t temp_directory[MAX_PATH], temp_path[MAX_PATH] = L"";
-    FILE *generated = NULL;
-    if (emit_only && argc > first + 1 && has_extension(argv[argc - 1], L".c"))
-        destination = argv[--end];
-    if (end <= first)
-        goto usage;
-    for (int i = first; i < end; ++i)
-        if (!has_extension(argv[i], L".vo4"))
+    wchar_t declaration_path[MAX_PATH] = L"", symbol_path[MAX_PATH] = L"";
+    FILE *generated = NULL, *declarations = NULL, *symbols = NULL;
+    inputs = calloc((size_t)argc, sizeof(*inputs));
+    headers = calloc((size_t)argc, sizeof(*headers));
+    libraries = calloc((size_t)argc, sizeof(*libraries));
+    if (!inputs || !headers || !libraries) {
+        fputs("could not allocate compiler arguments\n", stderr);
+        goto cleanup;
+    }
+    for (int i = 1; i < argc; i++) {
+        if (!wcscmp(argv[i], L"--emit-c") && !emit_only) {
+            emit_only = 1;
+        } else if (!wcscmp(argv[i], L"--c-header") && i + 1 < argc && argv[i + 1][0] != L'-') {
+            headers[header_count++] = argv[++i];
+        } else if (!wcscmp(argv[i], L"--native-lib") && i + 1 < argc && argv[i + 1][0] != L'-') {
+            libraries[library_count++] = argv[++i];
+        } else if (argv[i][0] == L'-') {
             goto usage;
-    sources = calloc((size_t)(end - first), sizeof(*sources));
+        } else {
+            inputs[source_count++] = argv[i];
+        }
+    }
+    if (emit_only && source_count > 1 && has_extension(inputs[source_count - 1], L".c"))
+        destination = inputs[--source_count];
+    if (!source_count)
+        goto usage;
+    for (int i = 0; i < source_count; ++i)
+        if (!has_extension(inputs[i], L".vo4"))
+            goto usage;
+    sources = calloc((size_t)source_count, sizeof(*sources));
     if (!sources) {
         fputs("could not allocate input list\n", stderr);
         goto cleanup;
     }
-    for (int i = first; i < end; ++i) {
-        Vo4Source *source = &sources[i - first];
-        DWORD size = GetFullPathNameW(argv[i], 32768, full_path, NULL);
+    for (int i = 0; i < source_count; ++i) {
+        Vo4Source *source = &sources[i];
+        DWORD size = GetFullPathNameW(inputs[i], 32768, full_path, NULL);
         if (size && size < 32768) {
             source->path = utf8_path(full_path);
             source->text = read_source(full_path);
@@ -256,7 +367,7 @@ static int compile_file(int argc, wchar_t **argv) {
             fprintf(stderr, "%s: could not read source\n", source->path ? source->path : "<source>");
             goto cleanup;
         }
-        if (i == first) {
+        if (i == 0) {
             wcscpy(project.root, full_path);
             wchar_t *end = wcsrchr(project.root, L'\\');
             if (end) {
@@ -267,32 +378,50 @@ static int compile_file(int argc, wchar_t **argv) {
             }
         }
     }
-    c_path = with_extension(argv[first], L".c");
-    exe_path = emit_only ? NULL : with_extension(argv[first], L".exe");
+    c_path = with_extension(inputs[0], L".c");
+    exe_path = emit_only ? NULL : with_extension(inputs[0], L".exe");
     DWORD length = GetTempPathW(MAX_PATH, temp_directory);
-    if (length && length < MAX_PATH && GetTempFileNameW(temp_directory, L"vo4", 0, temp_path))
+    if (length && length < MAX_PATH && GetTempFileNameW(temp_directory, L"vo4", 0, temp_path) &&
+        GetTempFileNameW(temp_directory, L"vod", 0, declaration_path) &&
+        GetTempFileNameW(temp_directory, L"vos", 0, symbol_path)) {
         generated = _wfopen(temp_path, L"w+b");
+        declarations = _wfopen(declaration_path, L"w+b");
+        symbols = _wfopen(symbol_path, L"w+b");
+    }
     if (!destination)
         destination = c_path;
-    if (!generated || !destination || (!emit_only && !exe_path)) {
+    if (!generated || !declarations || !symbols || !destination || (!emit_only && !exe_path)) {
         fprintf(stderr, "%s: could not prepare compiler output\n", sources[0].path);
-    } else if (vo4_generate_project(sources, (size_t)(end - first), generated, !emit_only,
-                                    load_project_module, &project)) {
-        if (!save_c(generated, destination)) {
-            fputs("could not save the generated C file\n", stderr);
-        } else if (emit_only || build_executable(destination, exe_path)) {
-            status = 0;
-        } else {
-            fputs("TCC failed to build the executable. The generated C file was retained.\n", stderr);
+    } else {
+        NativeValidation native = {temp_path, headers, (size_t)header_count,
+                                   libraries, (size_t)library_count, emit_only, NULL};
+        if (vo4_generate_native_project(sources, (size_t)source_count, generated, !emit_only,
+                                        load_project_module, &project, declarations, symbols,
+                                        validate_native_output, &native)) {
+            if (!save_c(generated, destination))
+                fputs("could not save the generated C file\n", stderr);
+            else if (emit_only || build_executable_with_native(destination, exe_path, native.snapshots))
+                status = 0;
+            else
+                fputs("TCC failed to build the executable. The generated C file was retained.\n", stderr);
         }
+        vo4_release_native_snapshots(native.snapshots);
     }
 cleanup:
     if (generated)
         fclose(generated);
+    if (declarations)
+        fclose(declarations);
+    if (symbols)
+        fclose(symbols);
     if (*temp_path)
         DeleteFileW(temp_path);
+    if (*declaration_path)
+        DeleteFileW(declaration_path);
+    if (*symbol_path)
+        DeleteFileW(symbol_path);
     if (sources)
-        release_sources(sources, (size_t)(end - first));
+        release_sources(sources, (size_t)source_count);
     while (project.loaded) {
         LoadedModule *batch = project.loaded;
         project.loaded = batch->next;
@@ -301,11 +430,15 @@ cleanup:
     }
     free(c_path);
     free(exe_path);
+    free(inputs);
+    free(headers);
+    free(libraries);
     return status;
 usage:
-    fputs("usage: vo4c source.vo4 [more.vo4 ...]\n"
-          "       vo4c --emit-c source.vo4 [more.vo4 ...] [output.c]\n", stderr);
-    return 2;
+    fputs("usage: vo4c [--c-header header.h ...] [--native-lib library ...] source.vo4 [more.vo4 ...]\n"
+          "       vo4c --emit-c [--c-header header.h ...] [--native-lib library ...] source.vo4 [more.vo4 ...] [output.c]\n", stderr);
+    status = 2;
+    goto cleanup;
 }
 
 int main(void) {
@@ -313,12 +446,26 @@ int main(void) {
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv)
         return 1;
-    if (argc > 1 && wcscmp(argv[1], L"build") == 0) {
-        if (argc != 2) {
-            fputs("usage: vo4c build\n", stderr);
+    if (argc > 1 && (!wcscmp(argv[1], L"build") || !wcscmp(argv[1], L"update"))) {
+        int update = !wcscmp(argv[1], L"update");
+        int locked = 0, offline = 0, valid = 1;
+        const wchar_t *target = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (!update && !wcscmp(argv[i], L"--locked") && !locked)
+                locked = 1;
+            else if (!update && !wcscmp(argv[i], L"--offline") && !offline)
+                offline = 1;
+            else if (update && !target && argv[i][0] != L'-')
+                target = argv[i];
+            else
+                valid = 0;
+        }
+        if (!valid) {
+            fputs("usage: vo4c build [--locked] [--offline]\n"
+                  "       vo4c update [dependency.path]\n", stderr);
             status = 2;
         } else {
-            status = vo4_build_package(build_executable);
+            status = vo4_build_package(build_native_package, locked, offline, update, target);
         }
     } else {
         status = compile_file(argc, argv);

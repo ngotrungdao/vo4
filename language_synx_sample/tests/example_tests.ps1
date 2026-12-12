@@ -1,0 +1,162 @@
+param([Parameter(Mandatory=$true)][string]$Compiler, [Parameter(Mandatory=$true)][string]$Tcc)
+
+$samples = Split-Path -Parent $PSScriptRoot
+$dir = Join-Path (Get-Location) 'example-tests'
+
+function Copy-Sample($relative) {
+    $target = Join-Path $dir $relative
+    $parent = Split-Path -Parent $target
+    New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    Copy-Item -LiteralPath (Join-Path $samples $relative) -Destination $target
+}
+function Require-Command($path, $arguments) {
+    $result = Invoke-Captured $path $arguments
+    if ($result.Status -ne 0) { throw "Example command failed ($path): $($result.Text)" }
+}
+function Require-Output($path, $expected) {
+    $result = Invoke-Captured $path @()
+    if ($result.Status -ne 0 -or $result.Text -cne $expected) {
+        throw "Example returned unexpected output ($path): $($result.Text)"
+    }
+}
+function Test-SourceExample($name, $expected, $nativeArguments, $archive, $trackNative, $handledFailures, $sweep, $module) {
+    $folder = Join-Path $dir $name
+    $sourceFolder = if ($module) { Join-Path $folder $module } else { $folder }
+    $source = Join-Path $sourceFolder 'main.vo4'
+    $exe = Join-Path $sourceFolder 'main.exe'
+    $generated = Join-Path $folder 'program.c'
+    $probe = Join-Path $folder 'allocation.exe'
+    Require-Command $Compiler ($nativeArguments + @($source))
+    Require-Output $exe $expected
+    Require-Command $Compiler (@('--emit-c') + $nativeArguments + @($source, $generated))
+    $probeSource = if ($module) { 'filesystem_probe.c' } else { 'allocation_probe.c' }
+    $arguments = @('-DVO4_RUNTIME_VALIDATE', '-I', $folder, '-o', $probe,
+                   (Join-Path $PSScriptRoot $probeSource))
+    if ($trackNative) { $arguments += '-DVO4_EXAMPLE_NATIVE_PROBE' }
+    elseif ($archive) { $arguments += $archive }
+    Require-Command $Tcc $arguments
+    Require-Output $probe $expected
+    if ($trackNative -or $sweep) {
+        $seenHandled = @{}
+        for ($failure = 1; $failure -le 128; $failure++) {
+            $result = Invoke-Captured $probe @("$failure")
+            if ($result.Status -eq 0 -and $result.Text -ceq $expected) { break }
+            if ($result.Status -eq 0 -and $result.Text -cin $handledFailures) {
+                $seenHandled[$result.Text] = $true
+                continue
+            }
+            if ($result.Status -ne 1 -or $result.Text -notmatch 'VO4 (object allocation|string allocation|native buffer allocation|exception storage|weak handle acquisition|embedded list allocation|map allocation|set allocation) failed') {
+                throw "Example allocation failure $failure was not cleaned up ($name): $($result.Text)"
+            }
+        }
+        if ($failure -gt 128) { throw "Example allocation failure sweep exceeded its limit ($name)" }
+        foreach ($handled in $handledFailures) {
+            if (!$seenHandled.ContainsKey($handled)) {
+                throw "Example native allocation failure was not exercised ($name): $handled"
+            }
+        }
+        Write-Output "PASS $name ($($failure - 1) allocation failures)"
+    }
+}
+
+New-Item -ItemType Directory -Path $dir | Out-Null
+try {
+    $files = @(
+        '49_exceptions\main.vo4',
+        '50_enums_and_switch\main.vo4',
+        '51_static_members\main.vo4',
+        '52_callbacks\main.vo4',
+        '53_local_packages\app\vo4.toml',
+        '53_local_packages\app\src\demo\main.vo4',
+        '53_local_packages\mathlib\vo4.toml',
+        '53_local_packages\mathlib\src\mathlib\main.vo4',
+        '54_native_interop\main.vo4',
+        '54_native_interop\api.h',
+        '54_native_interop\api.c',
+        '55_native_package\app\vo4.toml',
+        '55_native_package\app\src\nativeapp\main.vo4',
+        '55_native_package\native_math\vo4.toml',
+        '55_native_package\native_math\src\native_math\main.vo4',
+        '55_native_package\native_math\native\api.h',
+        '55_native_package\native_math\native\api.c',
+        '56_sensor_report\main.vo4',
+        '56_sensor_report\api.h',
+        '56_sensor_report\api.c',
+        '57_native_utf8\main.vo4',
+        '57_native_utf8\api.h',
+        '57_native_utf8\api.c',
+        '58_native_resource_lifetime\main.vo4',
+        '58_native_resource_lifetime\api.h',
+        '58_native_resource_lifetime\api.c',
+        '59_inventory_report\main.vo4',
+        '60_order_invoice\main.vo4',
+        '61_filesystem_read\reader\main.vo4',
+        '61_filesystem_read\message.txt',
+        '62_filesystem_errors\errors\main.vo4'
+    )
+    foreach ($file in $files) { Copy-Sample $file }
+
+    Test-SourceExample '49_exceptions' "42`nInvalid quantity:`n-1`nFinished" @() $null
+    Test-SourceExample '50_enums_and_switch' "Working`n2`nPending`nRunning`nDone`nUnknown status" @() $null
+    Test-SourceExample '51_static_members' "42`n42`n2" @() $null
+    Test-SourceExample '52_callbacks' "42`n21" @() $null
+    Test-SourceExample '59_inventory_report' "Stock:`ntea`n3`ncoffee`n5`nReorder:`ntea`nRejected delivery:`n-1" @() $null $false @() $true
+    Test-SourceExample '60_order_invoice' "tea`n500`ncoffee`n375`nSubtotal in cents:`n875`nTotal in cents:`n1000`nInvalid order line:`ninvalid" @() $null $false @() $true
+
+    $previousFault = $env:VO4_FS_FAULT
+    Remove-Item Env:\VO4_FS_FAULT -ErrorAction SilentlyContinue
+    try {
+        Push-Location (Join-Path $dir '61_filesystem_read')
+        try {
+            Test-SourceExample '61_filesystem_read' "4`n86`n33`ntrue`n0" @() $null $false @() $true 'reader'
+        } finally { Pop-Location }
+        Push-Location (Join-Path $dir '62_filesystem_errors')
+        try {
+            Test-SourceExample '62_filesystem_errors' "0`nopen`nfalse`noffset`ntype" @() $null $false @() $true 'errors'
+        } finally { Pop-Location }
+    } finally { $env:VO4_FS_FAULT = $previousFault }
+
+    $folder = Join-Path $dir '54_native_interop'
+    $object = Join-Path $folder 'api.o'
+    $archive = Join-Path $folder 'api.a'
+    Require-Command $Tcc @('-c', '-o', $object, (Join-Path $folder 'api.c'))
+    Require-Command $Tcc @('-ar', 'rcs', $archive, $object)
+    Test-SourceExample '54_native_interop' "5`n6`ntrue`n9`n2`n42`n7`n0`nfalse`n0" `
+        @('--c-header', (Join-Path $folder 'api.h'), '--native-lib', $archive) $archive
+
+    $nativeExamples = @(
+        @{ Name = '56_sensor_report'; Output = "Readings:`n3`nSum:`n69`nhigh`n3`n0";
+           Handled = @("Unable to open sensor`n0") },
+        @{ Name = '57_native_utf8'; Output = "5`n662`n99`n169`n3`n298"; Handled = @() },
+        @{ Name = '58_native_resource_lifetime'; Output = "false`n7`n1`n8`n2`n1`n0`n2";
+           Handled = @("false`nUnable to open handle`n0`n0", "false`n7`n1`nUnable to open handle`n0`n1") }
+    )
+    foreach ($example in $nativeExamples) {
+        $folder = Join-Path $dir $example.Name
+        $object = Join-Path $folder 'api.o'
+        $archive = Join-Path $folder 'api.a'
+        Require-Command $Tcc @('-c', '-o', $object, (Join-Path $folder 'api.c'))
+        Require-Command $Tcc @('-ar', 'rcs', $archive, $object)
+        Test-SourceExample $example.Name $example.Output `
+            @('--c-header', (Join-Path $folder 'api.h'), '--native-lib', $archive) `
+            $archive $true $example.Handled
+    }
+
+    $app = Join-Path $dir '53_local_packages\app'
+    Push-Location $app
+    try { Require-Command $Compiler @('build') } finally { Pop-Location }
+    Require-Output (Join-Path $app 'build\demo.exe') '42'
+
+    $native = Join-Path $dir '55_native_package\native_math\native'
+    $object = Join-Path $native 'api.o'
+    $archive = Join-Path $native 'api.a'
+    Require-Command $Tcc @('-c', '-o', $object, (Join-Path $native 'api.c'))
+    Require-Command $Tcc @('-ar', 'rcs', $archive, $object)
+    $app = Join-Path $dir '55_native_package\app'
+    Push-Location $app
+    try { Require-Command $Compiler @('build') } finally { Pop-Location }
+    Require-Output (Join-Path $app 'build\nativeapp.exe') '42'
+    Write-Output 'PASS examples 49-62'
+} finally {
+    Remove-Item -LiteralPath $dir -Recurse -Force
+}

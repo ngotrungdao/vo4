@@ -10,8 +10,20 @@ typedef struct Vo4Manifest {
     const char *version;
     const char *entry;
     toml_datum_t dependencies;
+    toml_datum_t native_headers;
+    toml_datum_t native_libraries;
 } Vo4Manifest;
 
+typedef struct Vo4Dependency {
+    const char *path;
+    const char *git;
+    const char *tag;
+    const char *rev;
+    const char *subdir;
+} Vo4Dependency;
+
+int vo4_parse_dependency(Vo4Dependency *result, toml_datum_t table,
+                         const char *manifest_path, const char *name);
 int vo4_parse_manifest(Vo4Manifest *manifest, const char *path, const char *text, int length);
 void vo4_free_manifest(Vo4Manifest *manifest);
 

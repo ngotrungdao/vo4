@@ -1,0 +1,23 @@
+class Counter {
+    int64 v_value;
+
+    constructor(int64 v_value) {
+        this.v_value = v_value;
+    }
+}
+
+class Registry {
+    static int64 v_reads = 0;
+    static Counter s_counter = new Counter(42);
+
+    static int64 read() {
+        Registry.v_reads = Registry.v_reads + 1;
+        return Registry.s_counter.v_value;
+    }
+}
+
+void main() {
+    print(Registry.read());
+    print(Registry.read());
+    print(Registry.v_reads);
+}

@@ -72,7 +72,18 @@ try {
         }
         Write-Output 'PASS package-scoped module identities'
         & (Join-Path $PSScriptRoot 'package_build_tests.ps1') -Compiler $compiler
+        & (Join-Path $PSScriptRoot 'external_declaration_tests.ps1') -Compiler $compiler
+        & (Join-Path $PSScriptRoot 'native_header_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'native_library_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'native_pointer_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'native_buffer_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'native_integer_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'native_resource_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'filesystem_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'filesystem_write_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'example_tests.ps1') -Compiler $compiler -Tcc $tcc
         $cases = @(
+            @{ Name = 'unsafe_blocks'; Status = 0; Output = "true`ntrue`n42`ntrue`n2"; RuntimeValidation = $true },
             @{ Name = 'enums_basic'; Status = 0; Output = "true`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`n3`n3`ntrue`ntrue`nReady`n8`n42`ntrue`ntrue`ncaught conversion`ntrue" },
             @{ Name = 'enums_exception'; Status = 0; Output = 'true' },
             @{ Name = 'switch_basic'; Status = 0; Output = "true`nsubject evaluated once`ntrue`ngreen`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue" },
@@ -333,6 +344,8 @@ try {
         if ($LASTEXITCODE) { throw "Weak generic compiler cleanup probe failed ($LASTEXITCODE)" }
 
         $rejections = @{
+            reject_unsafe_scope = "unknown variable 'v_hidden'"
+            reject_unsafe_no_block = "expected '{'"
             reject_generic_inference = "cannot infer type arguments for 'identity'"
             reject_generic_inference_conflict = "conflicting inferred types string and bool for 'first'"
             reject_generic_inference_result = "cannot infer type arguments for 'default_value'"

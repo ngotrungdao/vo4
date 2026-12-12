@@ -1,0 +1,34 @@
+class Note { int64 v_value; }
+class Observer { Note w_note; }
+
+int64 early(Observer w_observer) {
+    unsafe {
+        Note s_note = new Note();
+        w_observer?.w_note = s_note;
+        return 42;
+    }
+}
+
+void main() {
+    Note w_note;
+    unsafe {
+        Note s_note = new Note();
+        w_note = s_note;
+        unsafe {
+            print(w_note != null);
+        }
+    }
+    print(w_note == null);
+    Observer s_observer = new Observer();
+    print(early(s_observer));
+    print(s_observer.w_note == null);
+    int64 v_count = 0;
+    while (true) {
+        unsafe {
+            v_count = v_count + 1;
+            if (v_count < 2) { continue; }
+            break;
+        }
+    }
+    print(v_count);
+}

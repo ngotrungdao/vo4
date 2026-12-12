@@ -1,0 +1,6 @@
+[package]
+name = "demo"
+kind = "application"
+
+[dependencies]
+mathlib = { path = "../mathlib" }

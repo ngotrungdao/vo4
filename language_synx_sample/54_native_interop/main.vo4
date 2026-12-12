@@ -1,0 +1,55 @@
+extern "C" c_size_t sample_length(cstring v_text);
+extern "C" void sample_fill(nativebuffer v_data, c_size_t v_length);
+extern "C" c_size_t sample_sum(const nativebuffer v_data, c_size_t v_length);
+extern "C" NativePtr sample_no_handle();
+extern "C" NativePtr sample_borrowed();
+extern "C" c_int sample_inspect(NativePtr v_pointer);
+extern "C" NativePtr sample_open(c_int v_value);
+extern "C" void sample_close(NativePtr v_handle);
+extern "C" c_int sample_read(nativeresource v_handle);
+extern "C" c_int sample_active();
+
+exception ExampleError {
+    int64 v_code;
+}
+
+void useResource() {
+    unsafe {
+        NativeResource s_handle = new NativeResource(sample_open(42), sample_close);
+        if (s_handle.isOpen() == false) {
+            print("Native allocation failed");
+            return;
+        }
+        print(sample_read(s_handle));
+        throw ExampleError(7);
+    }
+}
+
+void main() {
+    NativeBuffer s_bytes = new NativeBuffer(3);
+    unsafe {
+        print(sample_length("hello"));
+        sample_fill(s_bytes, s_bytes.count());
+        print(sample_sum(s_bytes, s_bytes.count()));
+        print(sample_no_handle() == null);
+        NativePtr v_borrowed = sample_borrowed();
+        if (v_borrowed != null) {
+            print(sample_inspect(v_borrowed));
+        }
+    }
+    print(s_bytes[0]);
+
+    try {
+        useResource();
+    } catch (ExampleError v_error) {
+        print(v_error.v_code);
+    }
+    unsafe {
+        print(sample_active());
+        NativeResource s_handle = new NativeResource(sample_open(1), sample_close);
+        s_handle.close();
+        s_handle.close();
+        print(s_handle.isOpen());
+        print(sample_active());
+    }
+}

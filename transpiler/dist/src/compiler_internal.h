@@ -55,6 +55,7 @@ typedef struct {
     TypeParameter *type_parameters;
     TypeArgument *type_arguments;
     unsigned interpolation_depth, type_depth;
+    unsigned unsafe_depth;
     int generic_class_body;
     int generic_signature_probe;
 } Parser;
@@ -62,7 +63,8 @@ typedef int Type;
 enum {
     INVALID, VOID, INTEGER, FLOAT, FLOAT32, BOOL, TEXT,
     NULL_INTEGER, NULL_FLOAT, NULL_FLOAT32, NULL_BOOL, NULL_TEXT,
-    OBJECT, WEAK, EMBEDDED, FIRST_STRUCT
+    OBJECT, WEAK, EMBEDDED, NATIVE_PTR, CSTRING, NATIVE_BUFFER_ARG, NATIVE_CONST_BUFFER_ARG,
+    C_INT, C_SIZE_T, NATIVE_RESOURCE_ARG, FIRST_STRUCT
 };
 struct TypeArgument {
     Type type;
@@ -82,7 +84,7 @@ typedef struct CallableParameter {
     struct Class *class_type;
     struct CallableParameter *next;
 } CallableParameter;
-enum { LIST_NONE, LIST_EMBED, LIST_WEAK, LIST_VALUE_BASE };
+enum { LIST_NONE, LIST_EMBED, LIST_WEAK, LIST_NATIVE_BUFFER, LIST_NATIVE_RESOURCE, LIST_VALUE_BASE };
 /* Managed type tags are zero for classes, positive for lists, and negative for maps. */
 typedef struct MapType {
     int id;
@@ -132,6 +134,7 @@ typedef struct Expression {
     struct Function *lambda;
     int weak_access;
     int list_type;
+    int unsafe_context;
 } Expression;
 typedef struct Binding {
     const char *name;
@@ -221,6 +224,7 @@ typedef struct Statement {
     Token iteration_value, iteration_class;
     Type iteration_type;
     int list_type, list_constructor;
+    int unsafe_block;
     struct Statement *body, *alternative, *next;
     SwitchArm *switch_arms;
     CatchClause *catches;
@@ -244,10 +248,15 @@ typedef struct Function {
     StructType *closure_signature;
     Binding *captures;
     int exported;
+    int external;
+    int builtin_file;
+    Type external_result;
+    int external_called;
     unsigned specialization_id;
     struct Function *virtual_root;
     struct Function *next;
 } Function;
+enum { BUILTIN_FILE_NONE, BUILTIN_FILE_READ, BUILTIN_FILE_WRITE };
 typedef struct GenericSignature {
     Function function;
     unsigned type_count, result_parameter;
@@ -276,6 +285,7 @@ void *allocate(size_t bytes);
 int equal(const char *a, const char *b);
 Module *module_named(Token name);
 Module *module_import(Token name);
+Module *module_builtin_filesystem(Token name);
 Module *imported_module(SourceUnit *unit, const char *name);
 Module *selective_module(SourceUnit *unit, const char *name);
 Module *token_module(Token token);
@@ -340,6 +350,6 @@ Class *resolve_generic_class(GenericTypeUse *use);
 void validate_late_generic_classes(void);
 void validate_selective_imports(SourceUnit *units);
 
-void emit_program(FILE *destination);
+void emit_program(FILE *destination, FILE *external_declarations, FILE *external_symbols);
 
 #endif

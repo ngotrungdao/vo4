@@ -479,9 +479,18 @@ The compiler represents `Set<T>` as a key-only table on the map runtime. It uses
 
 * Async I/O suspends current coroutine, OS epoll/IOCP/kqueue etc and bounded blocking worker pool. Limits/backpressure for pending ops/buffers/network. Outgoing snapshot, incoming native buffer, no native pointer into managed heap across async. Revalidate destination/bounds, discard expired, no suspension final commit, cancel prevents later mutation, native buffers reclaimed only when access ends. No zero-copy V1 or suspending I/O in atomic.
 
+* **Implemented initial filesystem milestone:** Windows x64 supports `readAt` and existing-file `writeAt` from the explicitly imported `builtin.filesystem` module for synchronous bounded access with a strong local `NativeBuffer`. Its module-qualified `FileError` reports the primary operation and Windows code, plus any close failure. See the [filesystem syntax and cleanup contract](syntax_design_decision.md#built-in-filesystem). Async I/O, file creation and persistent handles remain future work.
+
 * External resources single owner, automatic runtime cleanup, idempotent explicit close, immediate logical invalidation and tracked deferred physical release, no cross-isolate/native handles exposed in safe code, no guaranteed flush on destruction.
 
 ## 13. Native interoperability (FFI)
+
+* **Initial milestone, partially implemented:** Windows bundled-TCC source-file and package builds use module-private `extern "C"` declarations and explicit `unsafe` blocks for fixed-arity, direct, positional native calls. ABI values include `int64`/`int64_t`, checked `c_int`/C `int` and `c_size_t`/C `size_t` (both represented as Vo4 `int64`), `float32`/`float`, `float64`/`double`, opaque nullable non-owning `NativePtr`/`void *`, call-scoped `cstring`/`const char *`, `nativebuffer`/`void *` and `const nativebuffer`/`const void *` parameters, and `void` returns. Fixed-size, zero-initialized `NativeBuffer` strong locals support checked byte access and synchronous native calls. Calls are synchronous; unsafe blocks preserve normal Vo4 checks and cleanup. Broader native resource ownership, returned C strings, `bool`, callbacks, variadics and other platform-specific C types are later work.
+* **Local native resource milestone:** `NativeResource` strong locals own a handle acquired by a direct external factory and released by a specified `void (NativePtr)` external function. Explicit idempotent close and scope/error cleanup release once; `nativeresource` parameters borrow open handles synchronously. Unsafe native code must honor the unique-ownership and non-retention contracts. Broader ownership, release errors and asynchronous access remain later work.
+
+* The source-file CLI uses repeatable `--c-header` and `--native-lib` inputs for precompiled DLLs and compatible static libraries, not user-provided C source. Packages may declare ordered `native.headers` and `native.libraries` paths. Explicit Vo4 declarations must match a supplied header and be provided by exactly one explicitly supplied library; macros and static inline implementations cannot serve as the external functions. `--emit-c` validates headers without linking or requiring libraries. Users deploy DLLs separately. See [initial C interoperability syntax](syntax_design_decision.md#initial-c-interoperability-milestone).
+
+* Compiling C sources included in packages is deferred; consider explicit opt-in support later, after defining toolchain, reproducibility and trust rules.
 
 * C ABI V1, static/dynamic linking, C-compatible structs and platform-specific C types (c\_int, c\_long, c\_size\_t, c\_char etc). C++ ABI and automatic header generator deferred.
 
