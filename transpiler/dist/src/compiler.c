@@ -14,6 +14,7 @@
 #include <windows.h>
 #undef FLOAT
 #undef BOOL
+#undef VOID
 #endif
 
 typedef struct Allocation {
@@ -54,7 +55,7 @@ static SourceUnit *units;
 static Vo4ResolvePackage package_resolver;
 static void *package_context;
 static unsigned module_scope_count;
-static const char filesystem_package;
+static char filesystem_package, native_package;
 
 void locate(Token token) {
     line = token.line;
@@ -120,8 +121,18 @@ Module *module_import(Token name) {
     return module_in_package(name, package);
 }
 
-Module *module_builtin_filesystem(Token name) {
-    Module *module = module_in_package(name, &filesystem_package);
+Module *module_builtin(Token name) {
+    const void *package;
+    if (equal(name.text, "filesystem"))
+        package = &filesystem_package;
+    else if (equal(name.text, "native"))
+        package = &native_package;
+    else {
+        locate(name);
+        fail("unknown built-in module '%s'", name.text);
+        return NULL;
+    }
+    Module *module = module_in_package(name, package);
     if (!module->scope_id) {
         if (module_scope_count == UINT_MAX)
             fail("too many package-scoped modules");
@@ -225,18 +236,44 @@ static Module *parse_source(Vo4Source source, Module *expected, int check_direct
 
 static void install_filesystem_function(Module *module, const char *path, int operation) {
     int writing = operation == BUILTIN_FILE_WRITE;
+    int creating = operation == BUILTIN_FILE_CREATE;
+    int truncating = operation == BUILTIN_FILE_TRUNCATE;
+    int information = operation == BUILTIN_FILE_INFO;
+    int create_directory = operation == BUILTIN_DIRECTORY_CREATE;
+    int list_directory = operation == BUILTIN_DIRECTORY_LIST;
+    int remove_file = operation == BUILTIN_FILE_REMOVE;
+    int remove_directory = operation == BUILTIN_DIRECTORY_REMOVE;
+    int rename_path = operation == BUILTIN_PATH_RENAME;
     Function *function = allocate(sizeof(*function));
-    function->name = (Token){NAME, writing ? "writeAt" : "readAt", 1, path, NULL, module};
-    function->type = INTEGER;
+    function->name = (Token){NAME, writing ? "writeAt" : creating ? "createFile" :
+                                   truncating ? "truncateFile" : information ? "info" :
+                                   create_directory ? "createDirectory" :
+                                   remove_file ? "removeFile" :
+                                   remove_directory ? "removeDirectory" :
+                                   rename_path ? "rename" :
+                                   list_directory ? "listDirectory" : "readAt", 1, path, NULL, module};
+    Token info_name = {NAME, "FileInfo", 1, path, NULL, module};
+    StructType *info = find_struct(info_name);
+    if (!info || !info->defined)
+        fail("missing built-in FileInfo type");
+    function->type = information ? info->type :
+                     creating || truncating || create_directory || list_directory ||
+                     remove_file || remove_directory || rename_path ? VOID : INTEGER;
     function->exported = 1;
     function->builtin_file = operation;
     Binding **tail = &function->parameters;
-    const Type types[] = {TEXT, NATIVE_BUFFER_ARG, INTEGER, INTEGER};
-    const char *names[] = {"v_path", "v_buffer", writing ? "v_length" : "v_offset", "v_offset"};
-    for (unsigned i = 0; i < (unsigned)(writing ? 4 : 3); ++i) {
+    const Type types[] = {TEXT, rename_path ? TEXT : truncating ? INTEGER : list_directory ? OBJECT : NATIVE_BUFFER_ARG, INTEGER, INTEGER};
+    const char *names[] = {rename_path ? "v_source" : "v_path",
+                           rename_path ? "v_destination" : truncating ? "v_length" : list_directory ? "s_names" : "v_buffer",
+                           list_directory ? "v_maxEntries" : writing ? "v_length" : "v_offset",
+                           list_directory ? "v_maxBytes" : "v_offset"};
+    for (unsigned i = 0; i < (unsigned)(creating || information || create_directory || remove_file || remove_directory ? 1 :
+                                        truncating || rename_path ? 2 : writing || list_directory ? 4 : 3); ++i) {
         *tail = allocate(sizeof(**tail));
         (*tail)->name = names[i];
         (*tail)->type = types[i];
+        if (list_directory && i == 1)
+            (*tail)->list_type = LIST_VALUE_BASE + TEXT;
         tail = &(*tail)->next;
     }
     function->next = functions;
@@ -248,10 +285,29 @@ static void install_filesystem_module(Module *module) {
         "<builtin.filesystem>",
         "module filesystem; public exception FileError {"
         " string v_operation; int64 v_code; bool v_closeFailed; int64 v_closeCode; }"
+        " public enum PathKind { Missing, File, Directory, Other }"
+        " public struct FileInfo { bool v_exists; PathKind v_kind; int64 v_size; }"
     };
     parse_source(source, module, 0, &filesystem_package);
     install_filesystem_function(module, source.path, BUILTIN_FILE_READ);
     install_filesystem_function(module, source.path, BUILTIN_FILE_WRITE);
+    install_filesystem_function(module, source.path, BUILTIN_FILE_CREATE);
+    install_filesystem_function(module, source.path, BUILTIN_FILE_TRUNCATE);
+    install_filesystem_function(module, source.path, BUILTIN_FILE_INFO);
+    install_filesystem_function(module, source.path, BUILTIN_DIRECTORY_CREATE);
+    install_filesystem_function(module, source.path, BUILTIN_DIRECTORY_LIST);
+    install_filesystem_function(module, source.path, BUILTIN_FILE_REMOVE);
+    install_filesystem_function(module, source.path, BUILTIN_DIRECTORY_REMOVE);
+    install_filesystem_function(module, source.path, BUILTIN_PATH_RENAME);
+}
+
+static void install_native_module(Module *module) {
+    static const Vo4Source source = {
+        "<builtin.native>",
+        "module native; public exception NativeStringError {"
+        " string v_reason; int64 v_offset; }"
+    };
+    parse_source(source, module, 0, &native_package);
 }
 
 static void check_import_cycles(void) {
@@ -321,6 +377,11 @@ static int generate_project(const Vo4Source *sources, size_t count, FILE *destin
         if (module->package == &filesystem_package) {
             module->loaded = 1;
             install_filesystem_module(module);
+            continue;
+        }
+        if (module->package == &native_package) {
+            module->loaded = 1;
+            install_native_module(module);
             continue;
         }
         const Vo4Source *files = NULL;

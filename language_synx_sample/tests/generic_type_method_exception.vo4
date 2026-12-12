@@ -1,0 +1,33 @@
+exception Failure { string v_message; }
+
+class Note {}
+class Worker<T : object> {
+    U fail<U : value>(T w_item, U v_value) {
+        string v_message = `failed:${v_value}`;
+        throw Failure(v_message);
+    }
+}
+
+struct Job<T : unmanaged> {
+    T v_id;
+    U fail<U : value>(U v_value) {
+        string v_message = `job:${v_value}`;
+        throw Failure(v_message);
+    }
+}
+
+void main() {
+    Note s_note = new Note();
+    Worker<Note> s_worker = new Worker<Note>();
+    try {
+        s_worker.fail(s_note, `item:${7}`);
+    } catch (Failure v_error) {
+        print(v_error.v_message);
+    }
+    Job<int64> v_job = Job<int64>(1);
+    try {
+        v_job.fail(`item:${8}`);
+    } catch (Failure v_job_error) {
+        print(v_job_error.v_message);
+    }
+}

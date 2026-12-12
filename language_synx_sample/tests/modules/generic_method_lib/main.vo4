@@ -1,0 +1,24 @@
+module generic_method_lib;
+
+public class Helper {
+    T identity<T : value>(T v_value) { return v_value; }
+    static T echo<T : value>(T v_value) { return v_value; }
+    T _private<T : value>(T v_value) { return v_value; }
+}
+
+public struct Wrapper {
+    string v_label;
+    T value<T : value>(T v_value) { return v_value; }
+}
+
+public class Item { int64 v_number; }
+public class GenericHolder<T : object> {
+    U value<U : value>(T w_item, U v_value) { return v_value; }
+    static U echo<U : value>(U v_value) { return v_value; }
+    U _private<U : value>(U v_value) { return v_value; }
+}
+
+public struct GenericWrapper<T : unmanaged> {
+    T v_number;
+    U value<U : value>(T v_number, U v_value) { return v_value; }
+}

@@ -1,0 +1,17 @@
+exception Failure { string v_message; }
+
+class Worker {
+    T fail<T : value>(T v_value) {
+        string v_message = `failed:${v_value}`;
+        throw Failure(v_message);
+    }
+}
+
+void main() {
+    Worker s_worker = new Worker();
+    try {
+        s_worker.fail(`item:${7}`);
+    } catch (Failure v_error) {
+        print(v_error.v_message);
+    }
+}

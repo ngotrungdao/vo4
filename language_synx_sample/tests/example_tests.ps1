@@ -29,7 +29,7 @@ function Test-SourceExample($name, $expected, $nativeArguments, $archive, $track
     Require-Command $Compiler ($nativeArguments + @($source))
     Require-Output $exe $expected
     Require-Command $Compiler (@('--emit-c') + $nativeArguments + @($source, $generated))
-    $probeSource = if ($module) { 'filesystem_probe.c' } else { 'allocation_probe.c' }
+    $probeSource = if ($module -and !$trackNative) { 'filesystem_probe.c' } else { 'allocation_probe.c' }
     $arguments = @('-DVO4_RUNTIME_VALIDATE', '-I', $folder, '-o', $probe,
                    (Join-Path $PSScriptRoot $probeSource))
     if ($trackNative) { $arguments += '-DVO4_EXAMPLE_NATIVE_PROBE' }
@@ -92,7 +92,17 @@ try {
         '60_order_invoice\main.vo4',
         '61_filesystem_read\reader\main.vo4',
         '61_filesystem_read\message.txt',
-        '62_filesystem_errors\errors\main.vo4'
+        '62_filesystem_errors\errors\main.vo4',
+        '63_owned_native_string\native_demo\main.vo4',
+        '63_owned_native_string\api.h',
+        '63_owned_native_string\api.c',
+        '64_flags\main.vo4',
+        '65_filesystem_create\create\main.vo4',
+        '66_filesystem_directory\demo\main.vo4',
+        '67_filesystem_cleanup\demo\main.vo4',
+        '68_nested_patterns\main.vo4',
+        '69_generic_methods\main.vo4',
+        '70_generic_type_methods\main.vo4'
     )
     foreach ($file in $files) { Copy-Sample $file }
 
@@ -100,12 +110,24 @@ try {
     Test-SourceExample '50_enums_and_switch' "Working`n2`nPending`nRunning`nDone`nUnknown status" @() $null
     Test-SourceExample '51_static_members' "42`n42`n2" @() $null
     Test-SourceExample '52_callbacks' "42`n21" @() $null
+    Test-SourceExample '64_flags' "true`nfalse`n4`ntrue" @() $null $false @() $true
+    Test-SourceExample '68_nested_patterns' "order-42`nHanoi" @() $null $false @() $true
+    Test-SourceExample '69_generic_methods' "Item: tea`nQuantity: 3`nPaid: true" @() $null $false @() $true
+    Test-SourceExample '70_generic_type_methods' "tea: 3`nProduct 42, quantity 3" @() $null $false @() $true
     Test-SourceExample '59_inventory_report' "Stock:`ntea`n3`ncoffee`n5`nReorder:`ntea`nRejected delivery:`n-1" @() $null $false @() $true
     Test-SourceExample '60_order_invoice' "tea`n500`ncoffee`n375`nSubtotal in cents:`n875`nTotal in cents:`n1000`nInvalid order line:`ninvalid" @() $null $false @() $true
 
     $previousFault = $env:VO4_FS_FAULT
     Remove-Item Env:\VO4_FS_FAULT -ErrorAction SilentlyContinue
     try {
+        Push-Location (Join-Path $dir '67_filesystem_cleanup')
+        try {
+            Test-SourceExample '67_filesystem_cleanup' "true`nfalse" @() $null $false @() $false 'demo'
+        } finally { Pop-Location }
+        Push-Location (Join-Path $dir '66_filesystem_directory')
+        try {
+            Test-SourceExample '66_filesystem_directory' "true`ntrue" @() $null $false @() $true 'demo'
+        } finally { Pop-Location }
         Push-Location (Join-Path $dir '61_filesystem_read')
         try {
             Test-SourceExample '61_filesystem_read' "4`n86`n33`ntrue`n0" @() $null $false @() $true 'reader'
@@ -113,6 +135,17 @@ try {
         Push-Location (Join-Path $dir '62_filesystem_errors')
         try {
             Test-SourceExample '62_filesystem_errors' "0`nopen`nfalse`noffset`ntype" @() $null $false @() $true 'errors'
+        } finally { Pop-Location }
+        $createFolder = Join-Path $dir '65_filesystem_create'
+        $createSource = Join-Path $createFolder 'create\main.vo4'
+        Require-Command $Compiler @($createSource)
+        Push-Location $createFolder
+        try {
+            Require-Output (Join-Path $createFolder 'create\main.exe') "3`n1`n86"
+            $createdFile = Join-Path $createFolder 'vo4-new-example.bin'
+            if ([IO.File]::ReadAllText($createdFile) -cne 'V') {
+                throw 'Filesystem creation example did not truncate the file'
+            }
         } finally { Pop-Location }
     } finally { $env:VO4_FS_FAULT = $previousFault }
 
@@ -142,6 +175,15 @@ try {
             $archive $true $example.Handled
     }
 
+    $folder = Join-Path $dir '63_owned_native_string'
+    $object = Join-Path $folder 'api.o'
+    $archive = Join-Path $folder 'api.a'
+    Require-Command $Tcc @('-c', '-o', $object, (Join-Path $folder 'api.c'))
+    Require-Command $Tcc @('-ar', 'rcs', $archive, $object)
+    Test-SourceExample '63_owned_native_string' "unterminated`n3`ntrue`nfalse`ntrue`n0" `
+        @('--c-header', (Join-Path $folder 'api.h'), '--native-lib', $archive) `
+        $archive $true @('Native allocation failed') $false 'native_demo'
+
     $app = Join-Path $dir '53_local_packages\app'
     Push-Location $app
     try { Require-Command $Compiler @('build') } finally { Pop-Location }
@@ -156,7 +198,7 @@ try {
     Push-Location $app
     try { Require-Command $Compiler @('build') } finally { Pop-Location }
     Require-Output (Join-Path $app 'build\nativeapp.exe') '42'
-    Write-Output 'PASS examples 49-62'
+    Write-Output 'PASS examples 49-70'
 } finally {
     Remove-Item -LiteralPath $dir -Recurse -Force
 }

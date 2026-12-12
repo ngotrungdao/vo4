@@ -1,0 +1,9 @@
+class Box {
+    T first<T : value>(T v_first, T v_second) { return v_first; }
+}
+void main() {
+    Box s_box = new Box();
+    int64 v_number = 1;
+    string v_text = "wrong";
+    print(s_box.first(v_number, v_text));
+}

@@ -22,6 +22,8 @@ typedef struct GenericFunction {
     Token name;
     Parser result, body;
     TypeParameter *parameters;
+    TypeParameter *outer_parameters;
+    TypeArgument *outer_arguments;
     Specialization *specializations;
     GenericSignature signature;
     int exported;
@@ -79,6 +81,9 @@ static Expression *generic_calls;
 static Expression **generic_call_tail, **next_generic_call;
 static unsigned specialization_count;
 static unsigned lambda_count;
+static int starts_generic(Parser *p);
+static Function *parse_generic(Parser *p, int exported, Class *owner, StructType *structure,
+                               int static_method, int protected_member);
 
 void reset_generics(void) {
     generics = NULL;
@@ -110,6 +115,13 @@ static unsigned type_parameter_index(Parser *p) {
         }
     }
     return 0;
+}
+
+static unsigned inference_parameter_index(Parser *p) {
+    unsigned index = type_parameter_index(p);
+    if (p->generic_signature_probe && index > p->generic_inference_count)
+        return 0;
+    return index;
 }
 
 static TypeArgument *current_type_argument(Parser *p) {
@@ -160,7 +172,7 @@ static int reserved_name(const char *name) {
         equal(name, "override") || equal(name, "abstract") || equal(name, "interface") ||
         equal(name, "implements") || equal(name, "struct") || equal(name, "required") ||
         equal(name, "module") || equal(name, "import") || equal(name, "public") || equal(name, "as") ||
-        equal(name, "enum") || equal(name, "switch") || equal(name, "case") ||
+        equal(name, "enum") || equal(name, "flags") || equal(name, "switch") || equal(name, "case") ||
         equal(name, "default") || equal(name, "static") || equal(name, "is") ||
         equal(name, "extern") || equal(name, "unsafe");
 }
@@ -379,6 +391,15 @@ static int starts_type_arguments(Parser *p) {
     return result;
 }
 
+static int starts_generic_type_receiver(Parser *p) {
+    Parser probe = *p;
+    if (!take(&probe, "<"))
+        return 0;
+    int result = skip_type_list(&probe) && equal(probe.token.text, ".");
+    locate(p->token);
+    return result;
+}
+
 static TypeArgument *parse_type_list(Parser *p) {
     TypeArgument *arguments = NULL;
     TypeArgument **tail = &arguments;
@@ -439,8 +460,10 @@ static Token parse_generic_suffix(Parser *p, Token name) {
 
 static void parse_type_arguments(Parser *p, Expression *call) {
     call->type_arguments = parse_type_list(p);
-    *generic_call_tail = call;
-    generic_call_tail = &call->next_generic_call;
+    if (!p->generic_signature_probe) {
+        *generic_call_tail = call;
+        generic_call_tail = &call->next_generic_call;
+    }
 }
 
 static void parse_interpolations(Parser *p, Expression *expression) {
@@ -488,7 +511,9 @@ static int starts_struct_pattern(Parser *p) {
     return structure && !structure->enum_type && equal(lookahead.token.text, "(");
 }
 
-static SwitchPattern *parse_switch_pattern(Parser *p) {
+static SwitchPattern *parse_switch_pattern_depth(Parser *p, unsigned depth) {
+    if (depth > 256)
+        fail("switch pattern nesting limit exceeded");
     SwitchPattern *pattern = allocate(sizeof(*pattern));
     if (take(p, "null")) {
         pattern->kind = SWITCH_NULL;
@@ -512,13 +537,17 @@ static SwitchPattern *parse_switch_pattern(Parser *p) {
         if (!take(p, ")")) {
             do {
                 SwitchBinding *binding = allocate(sizeof(*binding));
-                binding->name = parse_name(p, 0);
-                if (strcmp(binding->name.text, "_") &&
-                    (strncmp(binding->name.text, "v_", 2) ||
-                     !binding->name.text[2])) {
-                    locate(binding->name);
-                    fail("struct pattern binding '%s' requires a v_ name or '_'",
-                         binding->name.text);
+                if (starts_struct_pattern(p)) {
+                    binding->nested = parse_switch_pattern_depth(p, depth + 1);
+                } else {
+                    binding->name = parse_name(p, 0);
+                    if (strcmp(binding->name.text, "_") &&
+                        (strncmp(binding->name.text, "v_", 2) ||
+                         !binding->name.text[2])) {
+                        locate(binding->name);
+                        fail("struct pattern binding '%s' requires a v_ name or '_'",
+                             binding->name.text);
+                    }
                 }
                 *tail = binding;
                 tail = &binding->next;
@@ -527,9 +556,13 @@ static SwitchPattern *parse_switch_pattern(Parser *p) {
         }
     } else {
         pattern->kind = SWITCH_CONSTANT;
-        pattern->constant = parse_expression(p, 8, 0);
+        pattern->constant = parse_expression(p, 11, 0);
     }
     return pattern;
+}
+
+static SwitchPattern *parse_switch_pattern(Parser *p) {
+    return parse_switch_pattern_depth(p, 0);
 }
 
 static Statement *parse_statement(Parser *p, int depth);
@@ -575,14 +608,20 @@ static int precedence(const char *operator) {
         return 2;
     if (equal(operator, "&&"))
         return 3;
-    if (equal(operator, "==") || equal(operator, "!="))
+    if (equal(operator, "|"))
         return 4;
-    if (operator[0] == '<' || operator[0] == '>')
+    if (equal(operator, "^"))
         return 5;
-    if (equal(operator, "+") || equal(operator, "-"))
+    if (equal(operator, "&"))
         return 6;
-    if (equal(operator, "x") || equal(operator, ":") || equal(operator, "%"))
+    if (equal(operator, "==") || equal(operator, "!="))
         return 7;
+    if (operator[0] == '<' || operator[0] == '>')
+        return 8;
+    if (equal(operator, "+") || equal(operator, "-"))
+        return 9;
+    if (equal(operator, "x") || equal(operator, ":") || equal(operator, "%"))
+        return 10;
     return 0;
 }
 
@@ -626,9 +665,9 @@ Expression *parse_expression(Parser *p, int minimum, int depth) {
     if (depth > 256)
         fail("expression nesting limit exceeded");
     expression->token = p->token;
-    if (take(p, "-")) {
+    if (take(p, "-") || take(p, "~")) {
         expression->kind = NEGATE;
-        expression->left = parse_expression(p, 8, depth + 1);
+        expression->left = parse_expression(p, 11, depth + 1);
     } else if (take(p, "switch")) {
         expression->kind = SWITCH_EXPRESSION;
         require(p, "(");
@@ -660,7 +699,9 @@ Expression *parse_expression(Parser *p, int minimum, int depth) {
             expression->token.qualified = selective_module(p->unit, expression->token.text);
         }
         expression->kind = VARIABLE;
-        if (adjacent_type_arguments && starts_type_arguments(p))
+        if (adjacent_type_arguments && starts_generic_type_receiver(p))
+            expression->token = parse_generic_suffix(p, expression->token);
+        else if (adjacent_type_arguments && starts_type_arguments(p))
             parse_type_arguments(p, expression);
         if (take(p, "(")) {
             Expression *callee = expression;
@@ -711,16 +752,38 @@ Expression *parse_expression(Parser *p, int minimum, int depth) {
             Module *module = NULL;
             if (!field->weak_access && expression->kind == VARIABLE)
                 module = imported_module(expression->token.unit, expression->token.text);
-            if (module && adjacent_type_arguments && starts_type_arguments(p))
-                parse_type_arguments(p, field);
+            if (adjacent_type_arguments && module && starts_generic_type_receiver(p)) {
+                field->kind = VARIABLE;
+                field->token.qualified = module;
+                field->left = NULL;
+                field->token = parse_generic_suffix(p, field->token);
+                expression = field;
+                continue;
+            }
+            if (adjacent_type_arguments && starts_type_arguments(p)) {
+                if (module)
+                    parse_type_arguments(p, field);
+                else
+                    field->type_arguments = parse_type_list(p);
+            }
             if (take(p, "(")) {
                 field->kind = module ? CALL : METHOD;
+                field->unsafe_context = p->unsafe_depth != 0;
                 if (module) {
-                    field->unsafe_context = p->unsafe_depth != 0;
                     field->token.qualified = module;
                     field->left = NULL;
+                } else if (equal(field->token.text, "copyUtf8Z")) {
+                    Token builtin = field->token;
+                    builtin.text = "native";
+                    module_builtin(builtin);
                 }
                 parse_arguments(p, field, depth);
+            } else if (module && !field->type_arguments && equal(p->token.text, ".")) {
+                field->kind = VARIABLE;
+                field->token.qualified = module;
+                field->left = NULL;
+            } else if (field->type_arguments) {
+                fail("type arguments require a call");
             }
         }
         expression = field;
@@ -1034,7 +1097,7 @@ static void parse_function_parameters(Parser *p, Function *function) {
             if (named)
                 take(p, "required");
             *parameter = allocate(sizeof(**parameter));
-            (*parameter)->type_parameter = type_parameter_index(p);
+            (*parameter)->type_parameter = inference_parameter_index(p);
             parse_binding(p, *parameter, 0);
             (*parameter)->named_parameter = named;
             parameter = &(*parameter)->next;
@@ -1206,6 +1269,14 @@ static void parse_class_body(Parser *p, Class *class_type) {
             class_type->constructor = parse_function(p, class_type, 1, 0);
             continue;
         }
+        if (starts_generic(p)) {
+            if (virtual_method || override_method || abstract_method)
+                fail("generic methods cannot be virtual, abstract, or overrides");
+            *method = parse_generic(p, class_type->exported, class_type, NULL,
+                                    static_member, protected_member);
+            method = &(*method)->next;
+            continue;
+        }
         if (starts_method(p)) {
             if (static_member && (abstract_method || virtual_method || override_method))
                 fail("static methods cannot be abstract, virtual, or overrides");
@@ -1305,6 +1376,11 @@ static void parse_struct_body(Parser *p, StructType *structure) {
                 fail("duplicate constructor");
             structure->constructor = parse_function(p, NULL, 1, 0);
             structure->constructor->struct_owner = structure;
+            continue;
+        }
+        if (starts_generic(p)) {
+            *method = parse_generic(p, structure->exported, NULL, structure, 0, 0);
+            method = &(*method)->next;
             continue;
         }
         if (starts_method(p)) {
@@ -1448,7 +1524,7 @@ static uint64_t parse_enum_member_value(Parser *p, int backing, int has_previous
     return (uint64_t)(value + 1);
 }
 
-static void parse_enum(Parser *p, int exported) {
+static void parse_enum(Parser *p, int exported, int flags) {
     Token name = parse_name(p, 0);
     StructType *enumeration = find_struct(name);
     require_visible(name, exported);
@@ -1458,9 +1534,20 @@ static void parse_enum(Parser *p, int exported) {
     enumeration->name = name;
     enumeration->exported = exported;
     enumeration->enum_type = 1;
-    enumeration->enum_backing = ENUM_I32;
+    enumeration->flags_type = flags;
+    enumeration->enum_backing = flags ? ENUM_U32 : ENUM_I32;
     if (take(p, ":"))
         enumeration->enum_backing = parse_enum_backing(p);
+    if (flags && enumeration->enum_backing < ENUM_U8)
+        fail("flags require an unsigned backing type");
+    if (flags) {
+        enumeration->flags_none = allocate(sizeof(*enumeration->flags_none));
+        enumeration->flags_all = allocate(sizeof(*enumeration->flags_all));
+        enumeration->flags_none->name = name;
+        enumeration->flags_none->name.text = "none";
+        enumeration->flags_all->name = name;
+        enumeration->flags_all->name.text = "all";
+    }
 
     EnumMember **tail = &enumeration->enum_members;
     int has_previous = 0;
@@ -1476,7 +1563,8 @@ static void parse_enum(Parser *p, int exported) {
                  equal(method->name.text, "fromInt64") ||
                  equal(method->name.text, "tryFromInt64"))) ||
                 (!is_static && (equal(method->name.text, "name") ||
-                 equal(method->name.text, "toInt64"))))
+                 equal(method->name.text, "toInt64") ||
+                 (flags && equal(method->name.text, "has")))))
                 fail("enum method '%s' conflicts with a built-in method", method->name.text);
             method->struct_owner = enumeration;
             method->static_method = is_static;
@@ -1490,7 +1578,8 @@ static void parse_enum(Parser *p, int exported) {
         member->name = parse_name(p, 0);
         if (equal(member->name.text, "count") ||
             equal(member->name.text, "fromInt64") ||
-            equal(member->name.text, "tryFromInt64")) {
+            equal(member->name.text, "tryFromInt64") ||
+            (flags && (equal(member->name.text, "none") || equal(member->name.text, "all")))) {
             locate(member->name);
             fail("enum member '%s' conflicts with a built-in member", member->name.text);
         }
@@ -1500,8 +1589,17 @@ static void parse_enum(Parser *p, int exported) {
                 fail("duplicate enum member '%s'", member->name.text);
             }
         }
-        member->value = parse_enum_member_value(p, enumeration->enum_backing,
-                                                has_previous, previous);
+        if (flags && !equal(p->token.text, "=")) {
+            unsigned bits = (unsigned[]){8, 16, 32, 64}[enumeration->enum_backing - ENUM_U8];
+            if (has_previous && previous >= (UINT64_C(1) << (bits - 1)))
+                fail("automatic flags member value overflows its backing type");
+            member->value = has_previous ? previous << 1 : 1;
+        } else {
+            member->value = parse_enum_member_value(p, enumeration->enum_backing,
+                                                    has_previous, previous);
+        }
+        if (flags && (!member->value || (member->value & (member->value - 1))))
+            fail("flags member values must be nonzero powers of two");
         for (EnumMember *prior = enumeration->enum_members; prior; prior = prior->next) {
             if (prior->value == member->value) {
                 locate(member->name);
@@ -1511,6 +1609,7 @@ static void parse_enum(Parser *p, int exported) {
         *tail = member;
         tail = &member->next;
         previous = member->value;
+        enumeration->flags_mask |= flags ? member->value : 0;
         has_previous = 1;
         if (take(p, ","))
             continue;
@@ -1519,6 +1618,8 @@ static void parse_enum(Parser *p, int exported) {
     }
     if (!enumeration->enum_members)
         fail("enum '%s' cannot be empty", name.text);
+    if (flags)
+        enumeration->flags_all->value = enumeration->flags_mask;
     enumeration->defined = 1;
 }
 
@@ -1636,8 +1737,6 @@ static void parse_headers(Parser *p) {
         int builtin = 0;
         if (equal(import_name.text, "builtin") && take(p, ".")) {
             import_name = parse_name(p, 0);
-            if (!equal(import_name.text, "filesystem"))
-                fail("unknown built-in module '%s'", import_name.text);
             builtin = 1;
         }
         if (!name.text[0])
@@ -1646,7 +1745,7 @@ static void parse_headers(Parser *p) {
             fail("module '%s' cannot import itself", name.text);
         ModuleImport *entry = allocate(sizeof(*entry));
         entry->name = import_name;
-        entry->module = builtin ? module_builtin_filesystem(import_name) : module_import(import_name);
+        entry->module = builtin ? module_builtin(import_name) : module_import(import_name);
         entry->next = p->unit->imports;
         p->unit->imports = entry;
         if (take(p, "{")) {
@@ -1674,7 +1773,8 @@ static void parse_headers(Parser *p) {
 
 static GenericFunction *find_generic(Token name) {
     for (GenericFunction *generic = generics; generic; generic = generic->next)
-        if (token_module(generic->name) == token_module(name) &&
+        if (!generic->signature.function.generic_template &&
+            token_module(generic->name) == token_module(name) &&
             equal(generic->name.text, name.text))
             return generic;
     return NULL;
@@ -1709,6 +1809,12 @@ static void skip_balanced(Parser *p, const char *open, const char *close) {
     while (depth) {
         if (p->token.kind == END)
             fail("expected '%s' in generic function", close);
+        /* Generic bodies are parsed after module loading; resources are strong locals. */
+        if (equal(p->token.text, "NativeResource")) {
+            Token builtin = p->token;
+            builtin.text = "native";
+            module_builtin(builtin);
+        }
         if (equal(p->token.text, open))
             depth++;
         if (equal(p->token.text, close))
@@ -1785,10 +1891,23 @@ int generic_struct_export(Token name) {
 
 /* Validate ownership on the template itself. Specialized bodies still go
    through the normal struct parser and full field and layout checks. */
-static void scan_generic_struct_body(Parser *p) {
+static void scan_generic_struct_body(Parser *p, TypeParameter *outer) {
     require(p, "{");
     while (!take(p, "}")) {
         if (take(p, "constructor")) {
+            skip_balanced(p, "(", ")");
+            skip_balanced(p, "{", "}");
+        } else if (starts_generic(p)) {
+            skip_type(p);
+            parse_name(p, 0);
+            TypeParameter *parameters = parse_type_parameters(p, VALUE_CONSTRAINT);
+            for (TypeParameter *parameter = parameters; parameter; parameter = parameter->next)
+                for (TypeParameter *enclosing = outer; enclosing; enclosing = enclosing->next)
+                    if (equal(parameter->name.text, enclosing->name.text)) {
+                        locate(parameter->name);
+                        fail("method type parameter '%s' conflicts with enclosing type parameter",
+                             parameter->name.text);
+                    }
             skip_balanced(p, "(", ")");
             skip_balanced(p, "{", "}");
         } else if (starts_method(p)) {
@@ -1827,7 +1946,7 @@ static void parse_struct(Parser *p, int exported) {
         generic->body = *p;
         generic->next = generic_structs;
         generic_structs = generic;
-        scan_generic_struct_body(p);
+        scan_generic_struct_body(p, generic->parameters);
         return;
     }
     structure = intern_struct(name);
@@ -1847,22 +1966,59 @@ void validate_generic_struct_names(void) {
     }
 }
 
-static void parse_generic(Parser *p, int exported) {
+static TypeParameter *combined_type_parameters(TypeParameter *method, TypeParameter *outer) {
+    TypeParameter *combined = NULL, **tail = &combined;
+    for (TypeParameter *parameter = method; parameter; parameter = parameter->next) {
+        *tail = allocate(sizeof(**tail));
+        **tail = *parameter;
+        (*tail)->next = NULL;
+        tail = &(*tail)->next;
+    }
+    *tail = outer;
+    return combined;
+}
+
+static TypeArgument *combined_type_arguments(TypeArgument *method, TypeArgument *outer) {
+    TypeArgument *combined = NULL, **tail = &combined;
+    for (TypeArgument *argument = method; argument; argument = argument->next) {
+        *tail = allocate(sizeof(**tail));
+        **tail = *argument;
+        (*tail)->next = NULL;
+        tail = &(*tail)->next;
+    }
+    *tail = outer;
+    return combined;
+}
+
+static Function *parse_generic(Parser *p, int exported, Class *owner, StructType *structure,
+                               int static_method, int protected_member) {
     GenericFunction *generic = allocate(sizeof(*generic));
+    generic->outer_parameters = p->type_parameters;
+    generic->outer_arguments = p->type_arguments;
+    unsigned previous_inference_count = p->generic_inference_count;
+    int previous_signature_probe = p->generic_signature_probe;
     generic->result = *p;
     skip_type(p);
     generic->name = parse_name(p, 0);
-    require_visible(generic->name, exported);
-    if (equal(generic->name.text, "main") || equal(generic->name.text, "print"))
+    if (!owner && !structure)
+        require_visible(generic->name, exported);
+    if (!owner && !structure && (equal(generic->name.text, "main") || equal(generic->name.text, "print")))
         fail("reserved generic function name '%s'", generic->name.text);
-    if (find_generic(generic->name))
+    if (!owner && !structure && find_generic(generic->name))
         fail("duplicate generic function '%s'", generic->name.text);
     generic->exported = exported;
     generic->next = generics;
     generics = generic;
     generic->parameters = parse_type_parameters(p, VALUE_CONSTRAINT);
-    for (TypeParameter *parameter = generic->parameters; parameter; parameter = parameter->next)
+    for (TypeParameter *parameter = generic->parameters; parameter; parameter = parameter->next) {
+        for (TypeParameter *outer = generic->outer_parameters; outer; outer = outer->next)
+            if (equal(parameter->name.text, outer->name.text)) {
+                locate(parameter->name);
+                fail("method type parameter '%s' conflicts with enclosing type parameter",
+                     parameter->name.text);
+            }
         generic->signature.type_count++;
+    }
     generic->body = *p;
     /* Signature placeholders preserve weak bindings and nullable value
        patterns without resolving any concrete type arguments yet. */
@@ -1875,22 +2031,34 @@ static void parse_generic(Parser *p, int exported) {
         placeholder_tail = &argument->next;
     }
     Parser result = generic->result;
-    result.type_parameters = generic->parameters;
-    result.type_arguments = placeholders;
+    result.type_parameters = combined_type_parameters(generic->parameters, generic->outer_parameters);
+    result.type_arguments = combined_type_arguments(placeholders, generic->outer_arguments);
     result.generic_signature_probe = 1;
+    result.generic_inference_count = generic->signature.type_count;
     GenericSignature *signature = &generic->signature;
     signature->function.name = generic->name;
     signature->function.exported = exported;
-    signature->result_parameter = type_parameter_index(&result);
+    signature->function.owner = owner;
+    signature->function.struct_owner = structure;
+    signature->function.static_method = static_method;
+    signature->function.protected_member = protected_member;
+    signature->function.generic_template = owner || structure;
+    signature->result_parameter = inference_parameter_index(&result);
     signature->function.type = parse_type(&result);
-    p->type_parameters = generic->parameters;
-    p->type_arguments = placeholders;
+    p->type_parameters = result.type_parameters;
+    p->type_arguments = result.type_arguments;
     p->generic_signature_probe = 1;
+    p->generic_inference_count = generic->signature.type_count;
     parse_function_parameters(p, &signature->function);
-    p->type_parameters = NULL;
-    p->type_arguments = NULL;
-    p->generic_signature_probe = 0;
-    skip_balanced(p, "{", "}");
+    if (structure)
+        signature->function.body = parse_block(p, 0);
+    else
+        skip_balanced(p, "{", "}");
+    p->type_parameters = generic->outer_parameters;
+    p->type_arguments = generic->outer_arguments;
+    p->generic_signature_probe = previous_signature_probe;
+    p->generic_inference_count = previous_inference_count;
+    return &signature->function;
 }
 
 static int same_type_arguments(TypeArgument *left, TypeArgument *right) {
@@ -2053,13 +2221,13 @@ Class *resolve_generic_class(GenericTypeUse *use) {
     return class_type;
 }
 
-Function *specialize_call(Expression *call, TypeArgument *arguments) {
+static Function *specialize_generic(Expression *call, TypeArgument *arguments, GenericFunction *generic) {
     enum { MAX_SPECIALIZATIONS = 1024 };
     locate(call->token);
-    GenericFunction *generic = find_generic(call->token);
     if (!generic)
         fail("unknown generic function '%s'", call->token.text);
-    require_visible(call->token, generic->exported);
+    if (!generic->signature.function.generic_template)
+        require_visible(call->token, generic->exported);
     validate_type_arguments(call->token, generic->parameters, arguments);
     for (Specialization *entry = generic->specializations; entry; entry = entry->next)
         if (same_type_arguments(entry->arguments, arguments))
@@ -2074,6 +2242,11 @@ Function *specialize_call(Expression *call, TypeArgument *arguments) {
     entry->function = call->specialization = function;
     function->name = generic->name;
     function->exported = generic->exported;
+    function->owner = generic->signature.function.owner;
+    function->struct_owner = generic->signature.function.struct_owner;
+    function->static_method = generic->signature.function.static_method;
+    function->protected_member = generic->signature.function.protected_member;
+    function->mutates_receiver = generic->signature.function.mutates_receiver;
     function->specialization_id = ++specialization_count;
     Function **tail = &functions;
     while (*tail)
@@ -2081,8 +2254,8 @@ Function *specialize_call(Expression *call, TypeArgument *arguments) {
     *tail = function;
 
     Parser result = generic->result;
-    result.type_parameters = generic->parameters;
-    result.type_arguments = arguments;
+    result.type_parameters = combined_type_parameters(generic->parameters, generic->outer_parameters);
+    result.type_arguments = combined_type_arguments(arguments, generic->outer_arguments);
     locate(result.token);
     function->type = parse_type(&result);
     Parser body = generic->body;
@@ -2091,7 +2264,13 @@ Function *specialize_call(Expression *call, TypeArgument *arguments) {
     locate(body.token);
     parse_function_body(&body, function, 0);
     for (Binding *binding = function->parameters; binding; binding = binding->next) {
-        if ((binding->type == WEAK && !binding->class_type) || binding->type == EMBEDDED) {
+        if (function->owner || function->struct_owner) {
+            if (binding->type == WEAK && !binding->class_type && binding->class_name.text)
+                binding->class_type = reference_class(binding->class_name, binding->list_type);
+        }
+        if ((binding->type == WEAK && !binding->class_type &&
+             (!binding->list_type || (!function->owner && !function->struct_owner))) ||
+            binding->type == EMBEDDED) {
             locate(function->name);
             fail("generic function parameter '%s' must be a value", binding->name);
         }
@@ -2101,6 +2280,25 @@ Function *specialize_call(Expression *call, TypeArgument *arguments) {
         }
     }
     return function;
+}
+
+Function *specialize_call(Expression *call, TypeArgument *arguments) {
+    return specialize_generic(call, arguments, find_generic(call->token));
+}
+
+GenericSignature *generic_method_signature(Function *method) {
+    for (GenericFunction *generic = generics; generic; generic = generic->next)
+        if (&generic->signature.function == method && method->generic_template)
+            return &generic->signature;
+    return NULL;
+}
+
+Function *specialize_method_call(Expression *call, Function *method, TypeArgument *arguments) {
+    for (GenericFunction *generic = generics; generic; generic = generic->next)
+        if (&generic->signature.function == method && method->generic_template)
+            return specialize_generic(call, arguments, generic);
+    fail("unknown generic method '%s'", call->token.text);
+    return NULL;
 }
 
 void specialize_functions(void) {
@@ -2148,7 +2346,11 @@ void parse_program(Parser *p) {
             continue;
         }
         if (take(p, "enum")) {
-            parse_enum(p, exported);
+            parse_enum(p, exported, 0);
+            continue;
+        }
+        if (take(p, "flags")) {
+            parse_enum(p, exported, 1);
             continue;
         }
         if (take(p, "struct")) {
@@ -2189,7 +2391,7 @@ void parse_program(Parser *p) {
             continue;
         }
         if (starts_generic(p)) {
-            parse_generic(p, exported);
+            parse_generic(p, exported, NULL, NULL, 0, 0);
             continue;
         }
         *tail = parse_function(p, NULL, 0, 0);

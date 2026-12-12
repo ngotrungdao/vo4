@@ -1,0 +1,91 @@
+class Note { int64 v_value; }
+class Other { int64 v_value; }
+class Factory<T : object> {
+    static U echo<U : value>(U v_value) { return v_value; }
+}
+
+class Holder<T : object> {
+    T w_item;
+    constructor(T w_item) { this.w_item = w_item; }
+
+    U choose<U : value>(T w_value, U v_result) {
+        return v_result;
+    }
+
+    int64 read<U : value>(U v_unused) {
+        return this?.w_item?.v_value ?? -1;
+    }
+
+    int64 readFrom<U : object>(U w_value) { return w_value?.v_value ?? -1; }
+
+    static U convert<U : value>(T w_value, U v_result) { return v_result; }
+    static U echo<U : value>(U v_result) { return v_result; }
+
+    T w_later;
+}
+
+struct Pair<X : unmanaged, Y : unmanaged> {
+    X v_first;
+    Y v_second;
+    U value<U : value>(X v_first, Y v_second, U v_result) { return v_result; }
+    Y second<U : value>(U v_unused) { return this.v_second; }
+}
+
+struct Tagged<T : unmanaged> {
+    T v_id;
+    string v_label;
+
+    U value<U : value>(T v_expected, U v_result) { return v_result; }
+    T id<U : value>(U v_unused) { return this.v_id; }
+    U pair<U : value, V : value>(T v_expected, U v_result, V v_unused) { return v_result; }
+    string label<U : value>(U v_unused) { return this.v_label; }
+    U update<U : value>(U v_result) {
+        this.v_label = "updated";
+        return v_result;
+    }
+    U forward<U : value>(U v_result) { return this.update<U>(v_result); }
+    int64 fromFactory<U : object>(U w_item) { return Factory<U>.echo(17); }
+}
+
+class Store { Tagged<int64> v_record; }
+class Registry { static string v_label = Holder<Note>.echo("initialized"); }
+
+int64 replace(Store w_store) {
+    w_store?.v_record = Tagged<int64>(99, "replacement");
+    return 0;
+}
+
+void main() {
+    Note s_note = new Note();
+    s_note.v_value = 7;
+    Other s_other = new Other();
+    s_other.v_value = 9;
+    Holder<Note> s_first = new Holder<Note>(s_note);
+    Holder<Other> s_second = new Holder<Other>(s_other);
+    print(s_first.choose(s_note, `first:${1}`));
+    print(s_second.choose<int64>(s_other, 2));
+    print(s_first.read(true));
+    print(s_second.read("unused"));
+    print(s_first.readFrom(s_other));
+    print(s_second.readFrom<Note>(s_note));
+    print(Holder<Note>.convert(s_note, "static"));
+    print(Holder<Other>.convert<int64>(s_other, 3));
+    print(Registry.v_label);
+    Tagged<int64> v_first = Tagged<int64>(10, "old");
+    Tagged<bool> v_second = Tagged<bool>(true, "old");
+    print(v_first.value(10, "value"));
+    print(v_second.value(true, 4));
+    print(v_first.id("unused"));
+    print(v_second.id(0));
+    print(v_first.pair<bool, string>(10, true, "ignored"));
+    print(v_first.forward(`done:${5}`));
+    print(v_first.v_label);
+    print(v_first.fromFactory(s_note));
+    Pair<int64, bool> v_pair = Pair<int64, bool>(12, true);
+    print(v_pair.value(12, true, "pair"));
+    print(v_pair.second("unused"));
+    Store s_store = new Store();
+    s_store.v_record = Tagged<int64>(11, `original:${6}`);
+    print(s_store.v_record.label(replace(s_store)));
+    print(s_store.v_record.v_label);
+}

@@ -1,0 +1,19 @@
+module app;
+import builtin.filesystem { info, FileInfo, PathKind };
+import builtin.filesystem as fs;
+
+void main() {
+    FileInfo v_file = info("existing.bin");
+    print(v_file.v_exists);
+    print(v_file.v_kind == PathKind.File);
+    print(v_file.v_kind == fs.PathKind.File);
+    print(v_file.v_size);
+    FileInfo v_missing = info("missing.bin");
+    print(v_missing.v_exists == false);
+    print(v_missing.v_kind == PathKind.Missing);
+    print(v_missing.v_size);
+    FileInfo v_directory = info(".");
+    print(v_directory.v_exists);
+    print(v_directory.v_kind == PathKind.Directory);
+    print(v_directory.v_size);
+}

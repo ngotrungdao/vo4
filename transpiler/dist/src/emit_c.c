@@ -123,6 +123,8 @@ static const char *enum_default_code(Type type) {
     StructType *enumeration = struct_for_type(base_value_type(type));
     if (!enumeration || !enumeration->enum_type || !enumeration->enum_members)
         fail("missing enum default value");
+    if (enumeration->flags_type)
+        return enum_member_code(enumeration, enumeration->flags_none);
     return enum_member_code(enumeration, enumeration->enum_members);
 }
 
@@ -194,6 +196,9 @@ static int managed_value(Type type) {
 }
 
 static const char *enum_valid_expression(StructType *enumeration, const char *value) {
+    if (enumeration->flags_type)
+        return format("((%s) >= 0 && (((uint64_t)(%s) & ~%s) == 0))",
+                      value, value, enum_integer_literal(enumeration, enumeration->flags_mask));
     const char *valid = "0";
     for (EnumMember *member = enumeration->enum_members; member; member = member->next)
         valid = format("(%s || (%s == %s))", valid, value,
@@ -824,23 +829,58 @@ static const char *lower_arguments(Expression *argument, Function *function, con
 
 static Value lower_file_operation(Expression *call, Function *function) {
     int writing = function->builtin_file == BUILTIN_FILE_WRITE;
-    CallArgument *arguments = bind_call_arguments(call->arguments, function, writing ? 4 : 3);
+    int creating = function->builtin_file == BUILTIN_FILE_CREATE;
+    int truncating = function->builtin_file == BUILTIN_FILE_TRUNCATE;
+    int information = function->builtin_file == BUILTIN_FILE_INFO;
+    int create_directory = function->builtin_file == BUILTIN_DIRECTORY_CREATE;
+    int list_directory = function->builtin_file == BUILTIN_DIRECTORY_LIST;
+    int remove_file = function->builtin_file == BUILTIN_FILE_REMOVE;
+    int remove_directory = function->builtin_file == BUILTIN_DIRECTORY_REMOVE;
+    int rename_path = function->builtin_file == BUILTIN_PATH_RENAME;
+    CallArgument *arguments = bind_call_arguments(call->arguments, function,
+                                                  creating || information || create_directory || remove_file || remove_directory ? 1 :
+                                                  truncating || rename_path ? 2 : writing || list_directory ? 4 : 3);
     if (call->weak_access)
         fail("filesystem %s must be called directly", function->name.text);
     const char *boundary = cleanup_mark();
     Value path = temporary(expect(arguments[0].input, TEXT));
-    Expression *input = arguments[1].input;
-    Binding *buffer = input->kind == VARIABLE ? find_local(input->token.text) : NULL;
-    if (!buffer || buffer->type != OBJECT || buffer->list_type != LIST_NATIVE_BUFFER)
-        fail("filesystem %s requires a strong NativeBuffer local", function->name.text);
-    Value length = {0};
-    if (writing)
-        length = temporary(expect(arguments[2].input, INTEGER));
-    Value offset = temporary(expect(arguments[writing ? 3 : 2].input, INTEGER));
     const char *result = format("vo_file_result_%d", ++temporary_id);
-    fprintf(output, "    VoFileResult %s = vo_file_%s_at(%s, %s, %s%s%s);\n",
-            result, writing ? "write" : "read", path.code, c_name("vo_v_", buffer->name),
-            writing ? length.code : "", writing ? ", " : "", offset.code);
+    if (remove_file || remove_directory) {
+        fprintf(output, "    VoFileResult %s = vo_path_remove(%s, %d);\n",
+                result, path.code, remove_directory);
+    } else if (rename_path) {
+        Value destination = temporary(expect(arguments[1].input, TEXT));
+        fprintf(output, "    VoFileResult %s = vo_path_rename(%s, %s);\n",
+                result, path.code, destination.code);
+    } else if (creating || information || create_directory) {
+        fprintf(output, "    VoFileResult %s = vo_%s(%s);\n", result,
+                information ? "file_info" : create_directory ? "directory_create" : "file_create", path.code);
+    } else if (truncating) {
+        Value length = temporary(expect(arguments[1].input, INTEGER));
+        fprintf(output, "    VoFileResult %s = vo_file_truncate(%s, %s);\n",
+                result, path.code, length.code);
+    } else if (list_directory) {
+        Expression *input = arguments[1].input;
+        Binding *list = input->kind == VARIABLE ? find_local(input->token.text) : NULL;
+        if (!list || list->type != OBJECT || list->list_type != LIST_VALUE_BASE + TEXT)
+            fail("filesystem listDirectory requires a strong local List<string>");
+        Value max_entries = temporary(expect(arguments[2].input, INTEGER));
+        Value max_bytes = temporary(expect(arguments[3].input, INTEGER));
+        fprintf(output, "    VoFileResult %s = vo_directory_list(%s, %s, %s, %s);\n",
+                result, path.code, c_name("vo_v_", list->name), max_entries.code, max_bytes.code);
+    } else {
+        Expression *input = arguments[1].input;
+        Binding *buffer = input->kind == VARIABLE ? find_local(input->token.text) : NULL;
+        if (!buffer || buffer->type != OBJECT || buffer->list_type != LIST_NATIVE_BUFFER)
+            fail("filesystem %s requires a strong NativeBuffer local", function->name.text);
+        Value length = {0};
+        if (writing)
+            length = temporary(expect(arguments[2].input, INTEGER));
+        Value offset = temporary(expect(arguments[writing ? 3 : 2].input, INTEGER));
+        fprintf(output, "    VoFileResult %s = vo_file_%s_at(%s, %s, %s%s%s);\n",
+                result, writing ? "write" : "read", path.code, c_name("vo_v_", buffer->name),
+                writing ? length.code : "", writing ? ", " : "", offset.code);
+    }
     Token name = {NAME, "FileError", 0, NULL, NULL, token_module(function->name)};
     StructType *error = find_struct(name);
     if (!error || !error->exception_type)
@@ -849,14 +889,27 @@ static Value lower_file_operation(Expression *call, Function *function) {
                     "(int64_t)%s.code, (uint8_t)%s.close_failed, (int64_t)%s.close_code}, %s, %d);\n",
             result, c_symbol("vo_throw_", error->name), c_type(error->type), result,
             result, result, result, quoted_source_path(call->token.path), call->token.line);
-    Value count = temporary((Value){format("%s.count", result), INTEGER});
+    Value value;
+    if (information) {
+        StructType *info = struct_for_type(function->type);
+        value = temporary((Value){format("(%s){.%s = (uint8_t)%s.exists, .%s = %s.kind, .%s = %s.size}",
+                                           c_type(info->type), c_name("vo_field_", "v_exists"), result,
+                                           c_name("vo_field_", "v_kind"), result,
+                                           c_name("vo_field_", "v_size"), result), info->type});
+    } else {
+        value = creating || truncating || create_directory || list_directory ||
+                remove_file || remove_directory || rename_path ? (Value){"(void)0", VOID} :
+                temporary((Value){format("%s.count", result), INTEGER});
+    }
     cleanup_to(boundary);
     this_live = 0;
-    return count;
+    return value;
 }
 
-static Value lower_struct_method(Expression *e, StructType *structure) {
+static Value lower_struct_method(Expression *e, StructType *structure, Type expected) {
     Function *method = resolve_struct_method(e, structure);
+    if (method->generic_template)
+        method = infer_generic_method(e, method, expected, 1);
     if (is_struct_this(e->left) && current_function == current_struct->constructor)
         fail("constructor 'this' cannot call instance methods");
     const char *scope = cleanup_mark();
@@ -940,8 +993,10 @@ static Value lower_enum_static_method(Expression *e, StructType *enumeration) {
     return result;
 }
 
-static Value lower_class_static_method(Expression *e, Class *class_type) {
+static Value lower_class_static_method(Expression *e, Class *class_type, Type expected) {
     Function *method = resolve_static_method(e, class_type);
+    if (method->generic_template)
+        method = infer_generic_method(e, method, expected, 1);
     const char *boundary = cleanup_mark();
     const char *arguments = lower_arguments(e->arguments, method, "");
     const char *call = format("%s(%s)", function_name(method), arguments);
@@ -1041,6 +1096,25 @@ static int has_default_pattern(SwitchArm *arms) {
     return 0;
 }
 
+static void validate_struct_pattern(SwitchPattern *pattern, StructType *structure) {
+    StructType *matched = find_struct(pattern->type_name);
+    if (!structure || !matched || matched != structure || matched->enum_type)
+        fail("struct pattern type does not match the switch value");
+    require_visible(pattern->type_name, matched->exported);
+    Binding *field = structure->fields;
+    SwitchBinding *binding = pattern->bindings;
+    for (; field && binding; field = field->next, binding = binding->next)
+        if (binding->nested)
+            validate_struct_pattern(binding->nested, struct_for_type(field->type));
+    if (field || binding) {
+        unsigned field_count = 0;
+        for (field = structure->fields; field; field = field->next)
+            field_count++;
+        fail("struct pattern for '%s' must bind all %u field(s)",
+             structure->name.text, field_count);
+    }
+}
+
 static void validate_switch_patterns(SwitchArm *arms, SwitchSubject subject,
                                      StructType *enumeration, StructType *structure,
                                      int expression_switch) {
@@ -1068,19 +1142,7 @@ static void validate_switch_patterns(SwitchArm *arms, SwitchSubject subject,
                 fail("type pattern '%s' cannot match '%s'",
                      matched->name.text, subject.class_type->name.text);
         } else if (pattern->kind == SWITCH_STRUCT) {
-            StructType *matched = find_struct(pattern->type_name);
-            if (!structure || !matched || matched != structure || matched->enum_type)
-                fail("struct pattern type does not match the switch value");
-            Binding *field = structure->fields;
-            SwitchBinding *binding = pattern->bindings;
-            for (; field && binding; field = field->next, binding = binding->next) {}
-            if (field || binding) {
-                unsigned field_count = 0;
-                for (field = structure->fields; field; field = field->next)
-                    field_count++;
-                fail("struct pattern for '%s' must bind all %u field(s)",
-                     structure->name.text, field_count);
-            }
+            validate_struct_pattern(pattern, structure);
         } else {
             if (subject.is_object)
                 fail("constant pattern cannot match an object reference");
@@ -1106,6 +1168,8 @@ static void validate_switch_patterns(SwitchArm *arms, SwitchSubject subject,
                 fail("duplicate switch pattern");
     }
 
+    if (enumeration && enumeration->flags_type && !has_default)
+        fail("flags switch requires a default arm");
     if (expression_switch && !has_default) {
         if (enumeration) {
             for (EnumMember *member = enumeration->enum_members; member; member = member->next) {
@@ -1176,6 +1240,25 @@ static SwitchPlan *prepare_switch(SwitchArm *arms, SwitchSubject subject,
     return plans;
 }
 
+static void emit_struct_pattern_bindings(SwitchPattern *pattern, StructType *structure,
+                                         const char *value) {
+    Binding *field = structure->fields;
+    SwitchBinding *binding = pattern->bindings;
+    for (; field && binding; field = field->next, binding = binding->next) {
+        const char *field_code = format("(%s).%s", value, c_name("vo_field_", field->name));
+        if (binding->nested) {
+            emit_struct_pattern_bindings(binding->nested, struct_for_type(field->type), field_code);
+        } else if (!equal(binding->name.text, "_")) {
+            const char *slot = c_name("vo_v_", binding->name.text);
+            Value copy = read_storage(field->type, field_code);
+            fprintf(output, "    %s %s = %s;\n", c_type(field->type), slot,
+                    storage_code(copy, field->type, 1));
+            track_storage(slot, field->type);
+            bind(binding->name.text, field->type);
+        }
+    }
+}
+
 static void emit_switch_bindings(SwitchPlan *plan, SwitchSubject subject) {
     SwitchPattern *pattern = plan->arm->pattern;
     if (pattern->kind == SWITCH_TYPE && pattern->binding.text) {
@@ -1187,20 +1270,7 @@ static void emit_switch_bindings(SwitchPlan *plan, SwitchSubject subject) {
         return;
     }
     if (pattern->kind == SWITCH_STRUCT) {
-        Binding *field = plan->struct_type->fields;
-        SwitchBinding *binding = pattern->bindings;
-        for (; field && binding; field = field->next, binding = binding->next) {
-            if (equal(binding->name.text, "_"))
-                continue;
-            const char *slot = c_name("vo_v_", binding->name.text);
-            const char *field_code = format("(%s).%s", subject.value.code,
-                                            c_name("vo_field_", field->name));
-            Value copy = read_storage(field->type, field_code);
-            fprintf(output, "    %s %s = %s;\n", c_type(field->type), slot,
-                    storage_code(copy, field->type, 1));
-            track_storage(slot, field->type);
-            bind(binding->name.text, field->type);
-        }
+        emit_struct_pattern_bindings(pattern, plan->struct_type, subject.value.code);
     }
 }
 
@@ -1295,8 +1365,10 @@ static const char *stage_object(Class *class_type, const char **entry) {
     return object;
 }
 
-static Value lower_method(Expression *e, Binding *receiver) {
+static Value lower_method(Expression *e, Binding *receiver, Type expected) {
     Function *method = resolve_method(e, receiver);
+    if (method->generic_template)
+        method = infer_generic_method(e, method, expected, 1);
     const char *result = NULL, *present = NULL;
     if (method->type != VOID) {
         result = format("vo_method_result_%d", ++temporary_id);
@@ -1846,8 +1918,30 @@ static Value lower_list_operation(Expression *e) {
     Binding *binding = resolve_list_receiver(e);
     if (binding->list_type == LIST_NATIVE_RESOURCE) {
         const char *resource = c_name("vo_v_", e->left->token.text);
+        if (equal(e->token.text, "copyUtf8Z")) {
+            if (!e->unsafe_context)
+                fail("NativeResource.copyUtf8Z requires an unsafe block");
+            if (!e->arguments || e->arguments->next || e->arguments->argument_label)
+                fail("NativeResource.copyUtf8Z expects one positional bound");
+            Value bound = temporary(expect(e->arguments, INTEGER));
+            const char *result = format("vo_native_string_result_%d", ++temporary_id);
+            fprintf(output, "    VoNativeStringResult %s = vo_native_copy_utf8z(%s, %s);\n",
+                    result, resource, bound.code);
+            Token module_name = e->token;
+            module_name.text = "native";
+            Module *module = module_builtin(module_name);
+            Token error_name = {NAME, "NativeStringError", 0, NULL, NULL, module};
+            StructType *error = find_struct(error_name);
+            if (!error || !error->exception_type)
+                fail("missing built-in NativeStringError type");
+            fprintf(output, "    if (%s.reason) %s((%s){vo_string_literal(%s.reason), %s.offset}, %s, %d);\n",
+                    result, c_symbol("vo_throw_", error->name), c_type(error->type),
+                    result, result, quoted_source_path(e->token.path), e->token.line);
+            this_live = 0;
+            return text_temporary(format("%s.text", result), NULL);
+        }
         if (e->arguments || (!equal(e->token.text, "isOpen") && !equal(e->token.text, "close")))
-            fail("NativeResource supports only isOpen() and close()");
+            fail("NativeResource supports only isOpen(), close(), and copyUtf8Z()");
         if (equal(e->token.text, "isOpen"))
             return (Value){format("(%s->handle != NULL)", resource), BOOL};
         fprintf(output, "    vo_native_resource_close(%s);\n", resource);
@@ -1856,8 +1950,15 @@ static Value lower_list_operation(Expression *e) {
     if (binding->list_type == LIST_NATIVE_BUFFER) {
         const char *buffer = c_name("vo_v_", e->left->token.text);
         if (e->kind == METHOD) {
+            if (equal(e->token.text, "resize")) {
+                if (!e->arguments || e->arguments->next || e->arguments->argument_label)
+                    fail("NativeBuffer.resize expects one positional size");
+                Value size = temporary(expect(e->arguments, INTEGER));
+                fprintf(output, "    vo_native_buffer_resize(%s, %s);\n", buffer, size.code);
+                return (Value){"(void)0", VOID};
+            }
             if (!equal(e->token.text, "count") || e->arguments)
-                fail("NativeBuffer supports only count() and indexed byte access");
+                fail("NativeBuffer supports only count(), resize(), and indexed byte access");
             return (Value){format("(int64_t)%s->length", buffer), INTEGER};
         }
         Value index = temporary(expect(e->right, INTEGER));
@@ -2122,7 +2223,9 @@ static void collect_closure_pattern_declarations(SwitchPattern *pattern,
     if (pattern->binding.text && pattern->binding.text[0])
         closure_name_add(names, pattern->binding.text);
     for (SwitchBinding *binding = pattern->bindings; binding; binding = binding->next)
-        if (strcmp(binding->name.text, "_"))
+        if (binding->nested)
+            collect_closure_pattern_declarations(binding->nested, names);
+        else if (strcmp(binding->name.text, "_"))
             closure_name_add(names, binding->name.text);
 }
 
@@ -2393,6 +2496,8 @@ static int numeric_literal(Expression *input) {
 static Type inference_argument_type(Expression *input, Type expected) {
     if (is_null(input))
         return INVALID;
+    if (input->kind == METHOD && hint(input) == INVALID)
+        return INVALID;
     if (input->kind == CALL && !find_struct(input->token) &&
         !find_function_call(input) && generic_signature(input->token) &&
         !infer_generic_call(input, expected, 0))
@@ -2412,16 +2517,25 @@ static void merge_inferred_type(Type *slot, Type type, Expression *call) {
     *slot = type;
 }
 
-Function *infer_generic_call(Expression *call, Type expected, int required) {
+static Function *infer_generic(Expression *call, Function *method, Type expected, int required) {
     if (call->specialization)
         return call->specialization;
-    if (call->left && call->left->specialization)
+    if (!method && call->left && call->left->specialization)
         return call->specialization = call->left->specialization;
-    GenericSignature *signature = generic_signature(call->token);
+    GenericSignature *signature = method ? generic_method_signature(method) : generic_signature(call->token);
     if (!signature)
         return NULL;
     locate(call->token);
-    require_visible(call->token, signature->function.exported);
+    if (!method)
+        require_visible(call->token, signature->function.exported);
+    if (method && call->type_arguments) {
+        Function *function = specialize_method_call(call, method, call->type_arguments);
+        specialize_functions();
+        validate_late_generic_structs();
+        validate_specialization_types();
+        validate_late_generic_classes();
+        return function;
+    }
     unsigned count = parameter_count(&signature->function);
     CallArgument *bound = bind_call_arguments(call->arguments, &signature->function, count);
     TypeArgument *arguments = allocate(signature->type_count * sizeof(*arguments));
@@ -2485,12 +2599,21 @@ Function *infer_generic_call(Expression *call, Type expected, int required) {
         if (index + 1 < signature->type_count)
             arguments[index].next = &arguments[index + 1];
     }
-    Function *function = specialize_call(call, arguments);
+    Function *function = method ? specialize_method_call(call, method, arguments) :
+                                  specialize_call(call, arguments);
     specialize_functions();
     validate_late_generic_structs();
     validate_specialization_types();
     validate_late_generic_classes();
     return function;
+}
+
+Function *infer_generic_call(Expression *call, Type expected, int required) {
+    return infer_generic(call, NULL, expected, required);
+}
+
+Function *infer_generic_method(Expression *call, Function *method, Type expected, int required) {
+    return infer_generic(call, method, expected, required);
 }
 
 static Value lower_struct_literal(Expression *e, StructType *structure) {
@@ -2591,25 +2714,45 @@ static Value lower(Expression *e, Type expected) {
     case METHOD: {
         if (equal(e->token.text, "create") && e->left->kind == FIELD) {
             Binding *field = resolve_field(e->left);
-            if (field->callable_signature)
+            if (field->callable_signature) {
+                if (e->type_arguments)
+                    fail("method '%s' is not generic", e->token.text);
                 return lower_embedded_closure_create(e, field);
+            }
         }
         if (e->left->kind == VARIABLE && !find_local(e->left->token.text)) {
             Class *class_type = find_class(e->left->token);
             if (class_type)
-                return lower_class_static_method(e, class_type);
+                return lower_class_static_method(e, class_type, result_context);
             StructType *enumeration = find_struct(e->left->token);
-            if (enumeration && enumeration->enum_type)
+            if (enumeration && enumeration->enum_type) {
+                if (e->type_arguments)
+                    fail("method '%s' is not generic", e->token.text);
                 return lower_enum_static_method(e, enumeration);
+            }
         }
         Type receiver_type = hint(e->left);
-        if (receiver_type == TEXT)
+        if (receiver_type == TEXT) {
+            if (e->type_arguments)
+                fail("method '%s' is not generic", e->token.text);
             return lower_string_method(e);
+        }
         StructType *structure = struct_for_type(receiver_type);
         if (structure && structure->enum_type) {
+            if (e->type_arguments)
+                fail("method '%s' is not generic", e->token.text);
             for (Function *method = structure->methods; method; method = method->next) {
                 if (!method->static_method && equal(method->name.text, e->token.text))
-                    return lower_struct_method(e, structure);
+                    return lower_struct_method(e, structure, result_context);
+            }
+            if (structure->flags_type && equal(e->token.text, "has")) {
+                if (e->weak_access || !e->arguments || e->arguments->next ||
+                    e->arguments->argument_label)
+                    fail("flags has expects one positional flags argument");
+                Value receiver = temporary(expect(e->left, structure->type));
+                Value requested = temporary(expect(e->arguments, structure->type));
+                return (Value){format("((%s & %s) == %s)",
+                                      receiver.code, requested.code, requested.code), BOOL};
             }
             if (e->weak_access || e->arguments)
                 fail("enum value methods do not accept weak access or arguments");
@@ -2623,6 +2766,8 @@ static Value lower(Expression *e, Type expected) {
                 return (Value){format("(int64_t)%s", receiver.code), INTEGER};
             }
             if (equal(e->token.text, "name")) {
+                if (structure->flags_type)
+                    fail("flags values do not support name()");
                 const char *name = format("vo_enum_name_%s_%u",
                                           c_name("", structure->name.text), (unsigned)++temporary_id);
                 fprintf(output, "    const char *%s = NULL;\n", name);
@@ -2641,9 +2786,11 @@ static Value lower(Expression *e, Type expected) {
             fail("enum '%s' has no instance method '%s'", structure->name.text, e->token.text);
         }
         if (structure)
-            return lower_struct_method(e, structure);
+            return lower_struct_method(e, structure, result_context);
         Binding *receiver = object_binding(e->left);
-        return receiver->list_type ? lower_list_operation(e) : lower_method(e, receiver);
+        if (receiver->list_type && e->type_arguments)
+            fail("method '%s' is not generic", e->token.text);
+        return receiver->list_type ? lower_list_operation(e) : lower_method(e, receiver, result_context);
     }
     case NEW_OBJECT:
         fail("new requires a strong local or embedded field destination");
@@ -2758,6 +2905,20 @@ static Value lower(Expression *e, Type expected) {
     case NEGATE:
     case BINARY: {
         Value left, right;
+        if (equal(text, "~") || equal(text, "|") || equal(text, "&") || equal(text, "^")) {
+            Type type = hint(e->left);
+            StructType *flags = struct_for_type(type);
+            if (!flags || !flags->flags_type)
+                fail("operator '%s' requires flags operands", text);
+            left = temporary(expect(e->left, type));
+            if (equal(text, "~"))
+                return (Value){format("((%s)((~(uint64_t)%s) & %s))",
+                                      c_type(type), left.code,
+                                      enum_integer_literal(flags, flags->flags_mask)), type};
+            right = temporary(expect(e->right, type));
+            return (Value){format("((%s)(%s %s %s))", c_type(type), left.code,
+                                  text, right.code), type};
+        }
         if (equal(text, "??")) {
             left = lower(e->left, expected);
             if (!left.present)
@@ -3027,7 +3188,7 @@ static void print_expression(Expression *e) {
 }
 
 static int is_entry(Function *function) {
-    return !function->owner && equal(function->name.text, "main");
+    return !function->owner && !function->struct_owner && equal(function->name.text, "main");
 }
 
 static const char *parameter_name(Binding *parameter) {
@@ -4327,22 +4488,6 @@ static void emit_static_initializer(Binding *field) {
             state, storage);
 }
 
-static void emit_static_initializers(void) {
-    for (Class *class_type = classes; class_type; class_type = class_type->next) {
-        current_class = class_type;
-        current_struct = NULL;
-        current_function = NULL;
-        reset_bindings();
-        for (Binding *field = class_type->static_fields; field; field = field->next) {
-            locate(field->class_name.text ? field->class_name : class_type->name);
-            emit_static_initializer(field);
-        }
-    }
-    current_class = NULL;
-    current_struct = NULL;
-    current_function = NULL;
-}
-
 static void lower_program_functions(void) {
     StructType **next_struct = &struct_layouts;
     Class **next_class = &classes;
@@ -4356,6 +4501,8 @@ static void lower_program_functions(void) {
                 lower_function(structure->constructor);
             }
             for (Function *method = structure->methods; method; method = method->next) {
+                if (method->generic_template)
+                    continue;
                 locate(method->name);
                 lower_function(method);
             }
@@ -4371,12 +4518,20 @@ static void lower_program_functions(void) {
             continue;
         }
         Class *class_type = *next_class;
+        current_class = class_type;
+        current_struct = NULL;
+        current_function = NULL;
+        reset_bindings();
+        for (Binding *field = class_type->static_fields; field; field = field->next) {
+            locate(field->class_name.text ? field->class_name : class_type->name);
+            emit_static_initializer(field);
+        }
         if (class_type->constructor) {
             locate(class_type->constructor->name);
             lower_function(class_type->constructor);
         }
         for (Function *method = class_type->methods; method; method = method->next) {
-            if (method->abstract_method)
+            if (method->abstract_method || method->generic_template)
                 continue;
             locate(method->name);
             lower_function(method);
@@ -4400,7 +4555,6 @@ void emit_program(FILE *destination, FILE *external_declarations, FILE *external
     lower_program_functions();
     for (Function *function = functions; function; function = function->next) {
         if (function->external && !external_declarations) {
-            emit_static_initializers();
             locate(function->name);
             fail("external functions are not available until C header and library validation is implemented");
         }
@@ -4537,6 +4691,8 @@ void emit_program(FILE *destination, FILE *external_declarations, FILE *external
             fputs(";\n", output);
         }
         for (Function *method = structure->methods; method; method = method->next) {
+            if (method->generic_template)
+                continue;
             signature(method);
             fputs(";\n", output);
         }
@@ -4547,7 +4703,7 @@ void emit_program(FILE *destination, FILE *external_declarations, FILE *external
             fputs(";\n", output);
         }
         for (Function *method = class_type->methods; method; method = method->next) {
-            if (method->abstract_method)
+            if (method->abstract_method || method->generic_template)
                 continue;
             signature(method);
             fputs(";\n", output);
@@ -4559,7 +4715,6 @@ void emit_program(FILE *destination, FILE *external_declarations, FILE *external
         for (Function *method = class_type->methods; method; method = method->next)
             if (method->virtual_root == method)
                 emit_virtual_dispatch(method);
-    emit_static_initializers();
     if (fseek(bodies, 0, SEEK_SET))
         fail("could not read temporary C output");
     char buffer[8192];

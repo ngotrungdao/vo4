@@ -55,6 +55,7 @@ typedef struct {
     TypeParameter *type_parameters;
     TypeArgument *type_arguments;
     unsigned interpolation_depth, type_depth;
+    unsigned generic_inference_count;
     unsigned unsafe_depth;
     int generic_class_body;
     int generic_signature_probe;
@@ -106,6 +107,7 @@ typedef enum {
 typedef enum { SWITCH_CONSTANT, SWITCH_NULL, SWITCH_TYPE, SWITCH_STRUCT, SWITCH_DEFAULT } SwitchPatternKind;
 typedef struct SwitchBinding {
     Token name;
+    struct SwitchPattern *nested;
     struct SwitchBinding *next;
 } SwitchBinding;
 typedef struct SwitchPattern {
@@ -160,8 +162,9 @@ struct StructType {
     int defined, ordered;
     int managed;
     int exception_type;
-    int enum_type;
+    int enum_type, flags_type;
     int enum_backing;
+    uint64_t flags_mask;
     int callable_type;
     Type callable_result;
     CallableParameter *callable_parameters;
@@ -170,6 +173,7 @@ struct StructType {
     Module *module;
     Binding *fields;
     struct EnumMember *enum_members;
+    struct EnumMember *flags_none, *flags_all;
     struct Function *methods, *constructor;
     struct StructType *next;
     struct StructType *layout_next;
@@ -250,13 +254,17 @@ typedef struct Function {
     int exported;
     int external;
     int builtin_file;
+    int generic_template;
     Type external_result;
     int external_called;
     unsigned specialization_id;
     struct Function *virtual_root;
     struct Function *next;
 } Function;
-enum { BUILTIN_FILE_NONE, BUILTIN_FILE_READ, BUILTIN_FILE_WRITE };
+enum { BUILTIN_FILE_NONE, BUILTIN_FILE_READ, BUILTIN_FILE_WRITE,
+       BUILTIN_FILE_CREATE, BUILTIN_FILE_TRUNCATE, BUILTIN_FILE_INFO,
+       BUILTIN_DIRECTORY_CREATE, BUILTIN_DIRECTORY_LIST,
+       BUILTIN_FILE_REMOVE, BUILTIN_DIRECTORY_REMOVE, BUILTIN_PATH_RENAME };
 typedef struct GenericSignature {
     Function function;
     unsigned type_count, result_parameter;
@@ -285,7 +293,7 @@ void *allocate(size_t bytes);
 int equal(const char *a, const char *b);
 Module *module_named(Token name);
 Module *module_import(Token name);
-Module *module_builtin_filesystem(Token name);
+Module *module_builtin(Token name);
 Module *imported_module(SourceUnit *unit, const char *name);
 Module *selective_module(SourceUnit *unit, const char *name);
 Module *token_module(Token token);
@@ -334,9 +342,12 @@ void validate_functions(int require_main);
 void reset_generics(void);
 void specialize_functions(void);
 Function *specialize_call(Expression *call, TypeArgument *arguments);
+Function *specialize_method_call(Expression *call, Function *method, TypeArgument *arguments);
 GenericSignature *generic_signature(Token name);
+GenericSignature *generic_method_signature(Function *method);
 int has_generic_functions(void);
 Function *infer_generic_call(Expression *call, Type expected, int required);
+Function *infer_generic_method(Expression *call, Function *method, Type expected, int required);
 void validate_specialization_types(void);
 FILE *open_function_output(void);
 int generic_function_export(Token name);

@@ -1,0 +1,18 @@
+struct Address {
+    string v_city;
+    string v_street;
+}
+
+struct Delivery {
+    string v_reference;
+    Address v_address;
+}
+
+void main() {
+    Delivery v_delivery = Delivery("order-42", Address("Hanoi", "Lake Road"));
+    switch (v_delivery) {
+        case Delivery(v_reference, Address(v_city, _)):
+            print(v_reference);
+            print(v_city);
+    }
+}

@@ -142,6 +142,8 @@ Function *resolve_struct_method(Expression *e, StructType *structure) {
         method = NULL;
     if (!method)
         fail("struct '%s' has no method '%s'", structure->name.text, e->token.text);
+    if (e->type_arguments && !method->generic_template)
+        fail("method '%s' is not generic", e->token.text);
     if (method->name.text[0] == '_' && current_struct != structure)
         fail("method '%s' is private", method->name.text);
     return method;
@@ -209,6 +211,12 @@ Type type_of(const char *text) {
 EnumMember *find_enum_member(StructType *enumeration, const char *name) {
     if (!enumeration || !enumeration->enum_type)
         return NULL;
+    if (enumeration->flags_type) {
+        if (equal(name, "none"))
+            return enumeration->flags_none;
+        if (equal(name, "all"))
+            return enumeration->flags_all;
+    }
     for (EnumMember *member = enumeration->enum_members; member; member = member->next)
         if (equal(member->name.text, name))
             return member;
@@ -327,6 +335,8 @@ Function *resolve_method(Expression *e, Binding *receiver) {
     method = find_method(receiver->class_type, e->token.text);
     if (!method)
         fail("class '%s' has no method '%s'", receiver->class_type->name.text, e->token.text);
+    if (e->type_arguments && !method->generic_template)
+        fail("method '%s' is not generic", e->token.text);
     if (method->static_method)
         fail("static method '%s' must be called on its class", method->name.text);
     check_member_access(method->owner, method->name.text, "method", method->protected_member);
@@ -338,6 +348,8 @@ Function *resolve_static_method(Expression *e, Class *owner) {
     Function *method = find_method(owner, e->token.text);
     if (!method)
         fail("class '%s' has no static method '%s'", owner->name.text, e->token.text);
+    if (e->type_arguments && !method->generic_template)
+        fail("method '%s' is not generic", e->token.text);
     if (!method->static_method)
         fail("instance method '%s' requires an object receiver", method->name.text);
     check_member_access(method->owner, method->name.text, "method", method->protected_member);
@@ -540,6 +552,12 @@ Type common_list_method(const char *name) {
     return INVALID;
 }
 
+static Type method_hint(Expression *e, Function *method) {
+    if (method->generic_template)
+        method = infer_generic_method(e, method, INVALID, 0);
+    return method ? base_value_type(method->type) : INVALID;
+}
+
 Type hint(Expression *e) {
     Binding *local;
     Function *function;
@@ -566,7 +584,7 @@ Type hint(Expression *e) {
         if (e->left->kind == VARIABLE && !find_local(e->left->token.text)) {
             Class *class_type = find_class(e->left->token);
             if (class_type)
-                return base_value_type(resolve_static_method(e, class_type)->type);
+                return method_hint(e, resolve_static_method(e, class_type));
             StructType *enumeration = find_struct(e->left->token);
             if (enumeration && enumeration->enum_type) {
                 Function *method = resolve_enum_static_method(e, enumeration);
@@ -584,16 +602,21 @@ Type hint(Expression *e) {
         if (receiver_type == TEXT)
             return string_operation(e->token)->result;
         StructType *structure = struct_for_type(receiver_type);
-        if (structure && structure->enum_type &&
-            (equal(e->token.text, "name") || equal(e->token.text, "toInt64")))
-            return equal(e->token.text, "name") ? TEXT : INTEGER;
+        if (structure && structure->enum_type) {
+            if (structure->flags_type && equal(e->token.text, "has"))
+                return BOOL;
+            if (equal(e->token.text, "name") || equal(e->token.text, "toInt64"))
+                return equal(e->token.text, "name") ? TEXT : INTEGER;
+        }
         if (structure)
-            return base_value_type(resolve_struct_method(e, structure)->type);
+            return method_hint(e, resolve_struct_method(e, structure));
         Binding *receiver = object_binding(e->left);
         if (receiver->list_type == LIST_NATIVE_BUFFER)
-            return equal(e->token.text, "count") ? INTEGER : INVALID;
+            return equal(e->token.text, "count") ? INTEGER :
+                   equal(e->token.text, "resize") ? VOID : INVALID;
         if (receiver->list_type == LIST_NATIVE_RESOURCE)
-            return equal(e->token.text, "isOpen") ? BOOL : VOID;
+            return equal(e->token.text, "isOpen") ? BOOL :
+                   equal(e->token.text, "copyUtf8Z") ? TEXT : VOID;
         if (receiver->list_type < 0) {
             MapType *map = map_type(receiver->list_type);
             if (map->value == VOID && (equal(e->token.text, "add") || equal(e->token.text, "contains")))
@@ -617,7 +640,7 @@ Type hint(Expression *e) {
         if (receiver->list_type && (equal(e->token.text, "indexOf") || equal(e->token.text, "lastIndexOf") ||
                                     equal(e->token.text, "removeAll")))
             return INTEGER;
-        return receiver->list_type ? VOID : base_value_type(resolve_method(e, receiver)->type);
+        return receiver->list_type ? VOID : method_hint(e, resolve_method(e, receiver));
     }
     case VARIABLE:
         local = find_local(e->token.text);
@@ -687,6 +710,8 @@ int has_fractional_literal(Expression *e) {
 }
 
 static void validate_parameters(Function *function) {
+    if (function->generic_template)
+        return;
     StructType *result = struct_for_type(function->type);
     if (result && result->exception_type) {
         locate(function->name);
@@ -815,7 +840,7 @@ static void validate_contracts(Class *class_type) {
         for (InterfaceLink *link = ancestor->interfaces; link; link = link->next) {
             for (Function *required = link->type->methods; required; required = required->next) {
                 Function *implementation = find_method(class_type, required->name.text);
-                if (implementation && (implementation->static_method || implementation->protected_member ||
+                if (implementation && (implementation->generic_template || implementation->static_method || implementation->protected_member ||
                     !same_signature(implementation, required)))
                     fail("method '%s' must be public and match interface '%s'", required->name.text,
                          link->type->name.text);
@@ -973,6 +998,8 @@ static StructType *receiver_path(StructType *owner, Expression *e) {
     return NULL;
 }
 
+static int body_mutates(StructType *owner, Statement *s);
+
 static int expression_mutates(StructType *owner, Expression *e) {
     if (!e)
         return 0;
@@ -985,15 +1012,26 @@ static int expression_mutates(StructType *owner, Expression *e) {
     for (Expression *arg = e->arguments; arg; arg = arg->next)
         if (expression_mutates(owner, arg))
             return 1;
-    return expression_mutates(owner, e->left) || expression_mutates(owner, e->right);
+    for (SwitchArm *arm = e->switch_arms; arm; arm = arm->next)
+        if (expression_mutates(owner, arm->result) || body_mutates(owner, arm->body))
+            return 1;
+    return expression_mutates(owner, e->left) || expression_mutates(owner, e->right) ||
+           expression_mutates(owner, e->named_value);
 }
 
 static int body_mutates(StructType *owner, Statement *s) {
     for (; s; s = s->next) {
         if ((s->kind == ASSIGN && rooted_in_this(s->destination)) ||
             expression_mutates(owner, s->destination) || expression_mutates(owner, s->value) ||
-            body_mutates(owner, s->body) || body_mutates(owner, s->alternative))
+            body_mutates(owner, s->body) || body_mutates(owner, s->alternative) ||
+            body_mutates(owner, s->finally_body))
             return 1;
+        for (SwitchArm *arm = s->switch_arms; arm; arm = arm->next)
+            if (expression_mutates(owner, arm->result) || body_mutates(owner, arm->body))
+                return 1;
+        for (CatchClause *clause = s->catches; clause; clause = clause->next)
+            if (body_mutates(owner, clause->body))
+                return 1;
     }
     return 0;
 }

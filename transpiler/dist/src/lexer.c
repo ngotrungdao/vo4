@@ -104,7 +104,7 @@ void advance(Parser *p) {
                (*s == '&' && s[1] == '&') || (*s == '|' && s[1] == '|')) {
         kind = SYMBOL;
         s += 2;
-    } else if (strchr("{}[](),;=+-%:<>.?", *s)) {
+    } else if (strchr("{}[](),;=+-%:<>.?|&^~", *s)) {
         kind = SYMBOL;
         s++;
     } else {

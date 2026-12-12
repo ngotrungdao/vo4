@@ -671,7 +671,7 @@ Top-level functions, classes, structs, and interfaces are module-internal unless
 
 ### Built-in filesystem
 
-The Windows x64 compiler provides synchronous, potentially blocking bounded file reads and writes:
+The Windows x64 compiler provides synchronous, potentially blocking bounded file reads and writes, file creation and truncation, metadata, and directory creation and listing:
 
 ```vo4
 module app;
@@ -693,9 +693,9 @@ void main() {
 
 `readAt` takes a UTF-8 `string` path, a strong local `NativeBuffer`, and a nonnegative `int64` byte offset. Arguments are evaluated left to right. It opens the file, seeks, reads at most the buffer capacity, and closes the handle before returning the `int64` byte count. Reads may be short; only the returned bytes are valid. A zero-capacity read returns zero on success, but does not establish EOF and still validates, opens, seeks, and closes the file. Concurrent changes are not a snapshot.
 
-Invalid UTF-8, embedded NUL, empty paths, negative offsets, directories, non-disk files, invalid write ranges, and Windows open, type, seek, read, write or close failures throw `filesystem.FileError`. Its fields are `string v_operation`, `int64 v_code`, `bool v_closeFailed`, and `int64 v_closeCode`. The operation is `path`, `offset`, `length`, `range`, `open`, `type`, `seek`, `read`, `write`, or `close`; codes are Windows error codes. Invalid lengths use `length` and `ERROR_INVALID_PARAMETER`; an offset-plus-length overflow uses `range` and `ERROR_ARITHMETIC_OVERFLOW`. If close also fails after another failure, the primary operation and code are preserved and the close fields report the secondary error. A close-only failure is reported as `close` and also sets the close fields. The read destination or file being written may already be modified on failure. Every acquired handle is closed once before reporting the result; a failed Windows close is reported, but the OS may not actually have released the handle. Out-of-memory remains a fatal runtime failure with cleanup.
+Invalid UTF-8, embedded NUL, empty paths, negative offsets, directories, non-disk files, invalid write ranges, and OS failures throw `filesystem.FileError`. Its fields are `string v_operation`, `int64 v_code`, `bool v_closeFailed`, and `int64 v_closeCode`. The operation is `path`, `offset`, `length`, `range`, `open`, `type`, `seek`, `read`, `write`, `truncate`, `metadata`, `mkdir`, `list`, `encoding`, `limit`, `remove`, `rmdir`, `rename`, or `close`; codes are native OS error codes, currently Windows error codes. Invalid lengths use `length` and `ERROR_INVALID_PARAMETER`; an offset-plus-length overflow uses `range` and `ERROR_ARITHMETIC_OVERFLOW`. If close also fails after another failure, the primary operation and code are preserved and the close fields report the secondary error. A close-only failure is reported as `close` and also sets the close fields. The read destination or file being written may already be modified on failure. Every acquired handle is closed once before reporting the result; a failed Windows close is reported, but the OS may not actually have released the handle. Out-of-memory remains a fatal runtime failure with cleanup.
 
-Text decoding, directory traversal, persistent file handles, async I/O and non-Windows implementations remain future work.
+Paths are UTF-8 strings; invalid or unrepresentable paths and directory entry names are errors rather than silently replaced. The API contract is intended to be portable, but native error codes and host path semantics differ by OS. Only the Windows x64 backend is implemented. Text decoding, recursive traversal, persistent file handles, async I/O and non-Windows implementations remain future work.
 
 #### Bounded writes
 
@@ -705,7 +705,23 @@ The operation opens an **existing** file only, without creating or truncating it
 
 Open, type, seek, write and close failures use the existing `fs.FileError` contract, preserving a secondary close error. Every acquired handle is closed once before returning or reporting an error; an OS close failure cannot guarantee that the OS released it. A failure may leave partial file changes and does not report a byte count. Writes are not atomic, do not provide a snapshot against concurrent changes, and do not guarantee durable storage. There is no fallible allocation while the file handle is live.
 
-File creation, truncation, flushing and persistent handles require separate designs.
+#### File creation and truncation
+
+`fs.createFile(path)` creates an empty file exclusively and returns `void`. It fails with an `open` error if the path already exists and does not create parent directories or replace existing files.
+
+`fs.truncateFile(path, length)` returns `void` and changes the length of an existing regular file to a nonnegative `int64` byte count. Shrinking discards the removed bytes; extension is allowed, but newly added bytes are unspecified. The path and length arguments are evaluated left to right. Invalid lengths are reported before the file is opened. Existing filesystem operations, including `writeAt`, do not create or truncate files.
+
+Both operations validate the opened handle's type and close it before returning or reporting a `FileError`. Creation may already have succeeded when a later type or close error is reported. Truncation is not atomic or rollback-safe: a failure, including close failure, may leave the file changed. Neither operation guarantees durable storage, isolates concurrent changes, or prevents the OS from following links in the path. Flushing and persistent handles remain future work.
+
+#### Metadata and directories
+
+`fs.info(path)` returns `fs.FileInfo` with `bool v_exists`, `fs.PathKind v_kind`, and `int64 v_size`. Kinds are `Missing`, `File`, `Directory`, and `Other`; size is the byte size for a file and `-1` otherwise. Missing paths are not errors. Links are followed, so a dangling link is missing. Other failures, including a file size that cannot fit in `int64`, are errors.
+
+`fs.createDirectory(path)` exclusively creates one directory, without creating parents; an existing path is an error. Once created, the directory may remain even if a subsequent failure is reported.
+
+`fs.listDirectory(path, s_names, maxEntries, maxBytes)` returns `void` and replaces the contents of a strong local `List<string>` only after successful enumeration and close. It lists immediate entry names, excluding `.` and `..`; order is unspecified and concurrent changes are not a snapshot. Both limits are nonnegative `int64` values; `maxEntries` bounds the number of names and `maxBytes` bounds their combined UTF-8 byte lengths, excluding terminators. Exceeding either limit reports `limit`; a failure leaves the destination unchanged. The destination must not be actively iterated. Arguments are evaluated left to right, and path and search handles are cleaned up on fatal allocation failure as well as normal error paths.
+
+`fs.removeFile(path)` removes a file, and `fs.removeDirectory(path)` removes an empty directory without recursive deletion. `fs.rename(source, destination)` moves or renames a file or directory without replacing an existing destination or copying across filesystems. Missing sources and OS errors are reported as `FileError`; paths are evaluated left to right. These operations are synchronous and subject to host filesystem link, sharing, and concurrency semantics.
 
 ### Package/build milestone
 
@@ -805,7 +821,7 @@ Run `vo4c app/main.vo4` from the project root, or pass the path to the entry fil
 
 ## Initial C interoperability milestone
 
-This milestone is **partially implemented**. The compiler parses external declarations, checks unsafe calls, validates supplied headers and native-library providers, emits C, and links native executables with the bundled Windows x64 TCC backend. Opaque native pointers, call-scoped C strings, fixed-size native buffers and local owned native resources are supported in source-file and package builds. It is the first step toward writing Vo4 tooling in Vo4; returned C strings, callbacks, structs, additional platform-specific C types and broader resource ownership remain later work.
+This milestone is **partially implemented**. The compiler parses external declarations, checks unsafe calls, validates supplied headers and native-library providers, emits C, and links native executables with the bundled Windows x64 TCC backend. Opaque native pointers, call-scoped C strings, native buffers and local owned native resources are supported in source-file and package builds. It is the first step toward writing Vo4 tooling in Vo4; direct C string returns, callbacks, structs, additional platform-specific C types and broader resource ownership remain later work.
 
 An external declaration names a precompiled C function, and each call requires an explicit unsafe block:
 
@@ -830,9 +846,17 @@ External parameters and results may also use `c_int` for C `int` and `c_size_t` 
 
 `cstring` is only an external parameter type, not a general Vo4 value or return type. Its argument must be a non-null Vo4 `string`. Each argument is copied to a separate NUL-terminated UTF-8 buffer for the duration of the synchronous call; embedded NUL causes an explicit runtime failure with normal cleanup. The C function must not retain, return, free, or use that temporary buffer after the call. Native code can violate this contract, so such calls remain `unsafe`. Returned C strings are deferred.
 
-`NativeBuffer` is currently a fixed-size, zero-initialized byte buffer held only by a strong local: `NativeBuffer s_data = new NativeBuffer(v_length);`. Its size is a nonnegative `int64`; `s_data.count()` returns that size. `s_data[v_index]` reads an `int64` in the range 0–255, and indexed assignment accepts an `int64` in that range. Invalid sizes, indexes and byte values cause explicit runtime failures with normal cleanup. The index is checked before evaluating the assigned value. Buffers cannot currently be returned, aliased, captured, stored in fields or collections, used as function parameters, resized or iterated.
+`NativeBuffer` is a zero-initialized byte buffer held only by a strong local: `NativeBuffer s_data = new NativeBuffer(v_length);`. Its size is a nonnegative `int64`; `s_data.count()` returns that size. `s_data[v_index]` reads an `int64` in the range 0–255, and indexed assignment accepts an `int64` in that range. `s_data.resize(v_length)` returns `void`, preserves the bytes within the new size, zero-initializes newly added bytes, and discards bytes removed by shrinking. Resizing to zero is allowed; resizing to the current size does nothing. A failed allocation leaves the old buffer intact until normal fatal cleanup. Invalid sizes, allocation failures, indexes and byte values cause explicit runtime failures with normal cleanup. The index is checked before evaluating the assigned value. Buffers cannot currently be returned, aliased, captured, stored in fields or collections, used as function parameters or iterated.
 
-`nativebuffer` and `const nativebuffer` are external parameter types only. Both accept a strong `NativeBuffer` local and pass its address without copying for that synchronous unsafe call; lengths must be passed separately. The former maps to C `void *`; the latter maps to C `const void *` and native code must not modify the buffer during the call, including through another alias. A zero-length buffer still supplies a non-null address, but no bytes may be accessed. Native code must not free, retain or return either address, use it after the call, or access outside the buffer. These rules cannot be enforced inside native code. Custom alignment, resizing, asynchronous access and ownership transfer remain future work.
+```vo4
+NativeBuffer s_data = new NativeBuffer(1);
+s_data[0] = 42;
+s_data.resize(3);
+print(s_data[0]); // 42
+print(s_data[2]); // 0
+```
+
+`nativebuffer` and `const nativebuffer` are external parameter types only. Both accept a strong `NativeBuffer` local and pass its address without copying for that synchronous unsafe call; lengths must be passed separately. The former maps to C `void *`; the latter maps to C `const void *` and native code must not modify the buffer during the call, including through another alias. A zero-length buffer still supplies a non-null address, but no bytes may be accessed. Native code must not free, retain or return either address, use it after the call, or access outside the buffer. Resizing may change the address and must not overlap native access. Calls are currently synchronous and callbacks into Vo4 are not supported. These rules cannot be enforced inside native code. Custom alignment, asynchronous access and ownership transfer remain future work.
 
 `NativeResource` is a strong local that owns one native `void *` handle:
 
@@ -854,6 +878,56 @@ void main() {
 The constructor requires a direct external `NativePtr` factory call and an external release declaration with exactly one `NativePtr` parameter and a `void` result. The release name is a constructor-only declaration reference, not a callable value. Owner storage is allocated and tracked before the factory runs, and its result is registered immediately. A null result creates a closed resource. `isOpen()` checks it; `close()` invalidates it and releases an open handle once, and repeated close is harmless. Scope exit, return, exceptions and Vo4 runtime failures also release open handles. These operations do not guarantee flushing; releases that return errors are not supported.
 
 `nativeresource` is an external-only parameter mapped to C `void *`; it accepts an open strong `NativeResource` local and supplies a synchronous borrowed handle. Passing a closed resource fails explicitly with normal cleanup. Resource locals cannot be returned, aliased, captured, stored in fields or collections, or accessed asynchronously. Factories and borrowed calls require `unsafe`: the factory must return a uniquely owned handle, and native code must not retain, return, or release a borrowed handle or otherwise invalidate it. The release function must not fail, suspend, or re-enter Vo4. Such native contracts cannot be enforced by Vo4; crashes, contract violations and process termination are outside the cleanup guarantee. Other ownership forms and deferred physical release for asynchronous access remain future work.
+
+### Owned native strings
+
+The implemented operation covers NUL-terminated UTF-8 data owned by a `NativeResource`; borrowed or static returned pointers and direct `char *` return declarations remain deferred. Where the existing `void *` factory and release signatures do not match a native API, the caller must supply a compatible C adapter.
+
+`s_resource.copyUtf8Z(v_maxBytes)` is a synchronous operation requiring `unsafe`. The receiver is a strong local `NativeResource`. `v_maxBytes` is a positive `int64` count of bytes guaranteed readable from the native address, **including** the terminator. It is an actual accessibility guarantee supplied by the native API, not a guessed scan limit. The native allocation must stay readable and unchanged throughout the copy. A bad pointer, incorrect bound, concurrent mutation, or other native contract violation can still cause memory corruption or a crash.
+
+The operation searches no further than the supplied bound for the first NUL, strictly validates the preceding bytes as UTF-8, and returns a separately owned immutable Vo4 `string`. An initial NUL produces the empty string; a terminator at the final byte of the bound is valid. The result does not alias native storage and remains valid after the resource is closed. No native pointer escapes into the result.
+
+Conversion failures are catchable through `builtin.native.NativeStringError`, imported explicitly to avoid global naming conflicts. The import is only required when naming the exception type. It has `string v_reason` and `int64 v_offset`:
+
+| Reason | Meaning | Offset |
+| --- | --- | --- |
+| `closed` | The resource is closed, including a null factory result. | `-1` |
+| `bound` | The bound is nonpositive or cannot be represented by the runtime. | `-1` |
+| `unterminated` | No NUL occurs within the bound. | The supplied bound. |
+| `utf8` | The bytes before NUL are not valid UTF-8. | The start of the invalid sequence, in bytes. |
+
+Validation rejects overlong encodings, surrogates, out-of-range scalars and truncated sequences. A failing conversion produces no string and does not close or consume the resource. The existing owner remains responsible for exactly-once release on explicit close, scope exit, return, exception propagation and fatal allocation failure. If an error is caught while the owner remains in scope, the resource remains open until closed or the scope exits. Exception-storage and string-allocation failures retain the existing fatal-with-cleanup behavior; native release retains its existing non-failing, non-reentrant contract.
+
+For example, `native_capacity` must return the actual readable extent of the returned allocation.
+
+```vo4
+module app;
+import builtin.native as native;
+
+extern "C" NativePtr native_result();
+extern "C" void native_release(NativePtr v_pointer);
+extern "C" c_size_t native_capacity(nativeresource v_resource);
+
+void main() {
+    unsafe {
+        NativeResource s_result = new NativeResource(native_result(), native_release);
+        if (s_result.isOpen()) {
+            int64 v_bound = native_capacity(s_result);
+            try {
+                string v_text = s_result.copyUtf8Z(v_bound);
+                print(v_text);
+            } catch (native.NativeStringError v_error) {
+                print(v_error.v_reason);
+                print(v_error.v_offset);
+            }
+        }
+    }
+}
+```
+
+Regression tests cover empty and multibyte strings, terminator boundaries, invalid UTF-8 and bounds, closed resources, independent result lifetime, source-file and package imports, exceptions and allocation failures. Native allocation/release accounting checks exactly-once release, including conversion and exception-storage failures; guarded-memory tests check bounded reads. These checks are regression evidence, not proof of safety against arbitrary native code.
+
+### Native calls and build inputs
 
 ```vo4
 extern "C" int64 native_read(nativebuffer v_data, int64 v_length);
@@ -928,6 +1002,27 @@ void main() {
 
 The first declared member is the default value. Nullable enums use `Status?`. `Status.fromInt64(value)` validates and returns an enum or raises `EnumConversionError`; `Status.tryFromInt64(value)` returns a nullable enum. `value.toInt64()` and `value.name()` provide conversions and name lookup. Enum members are stored in immutable static metadata; iteration follows declaration order and does not allocate.
 
+### Flags
+
+Flags are distinct value types representing combinations of declared bits:
+
+```vo4
+flags Permission : uint32 {
+    Read,
+    Write,
+    Execute = 8
+}
+
+Permission v_access = Permission.Read | Permission.Write;
+print(v_access.has(Permission.Read));
+```
+
+The optional unsigned backing type defaults to `uint32`; `uint8`, `uint16`, `uint32`, and `uint64` are supported. Each member is a unique, nonzero power of two. Automatic values start at one and double the preceding member's value, including after an explicit value; overflow is an error. `Permission.none` is zero and `Permission.all` contains all declared bits. Both names are reserved, and default initialization yields `none`.
+
+Same-type `|`, `&`, and `^` combine values; `~` flips only declared bits. Bitwise precedence follows C: `&` binds more tightly than `^`, then `|`; comparisons bind more tightly than these operators. Use parentheses around combinations in comparisons. `value.has(requested)` tests whether every requested bit is present, so `value.has(Permission.none)` is true. Equality and inequality require the same flags type. Arithmetic and implicit integer conversions are not allowed.
+
+`Permission.fromInt64(value)` rejects negative values and unknown bits with `EnumConversionError`; `tryFromInt64` returns null instead. `value.toInt64()` fails with normal cleanup if a `uint64` value does not fit. Nullable flags, value copying, struct and class fields, lists, maps and sets follow existing enum value rules. Declared members can be iterated in declaration order; `count` counts only those members. `name()` is not supported on flags combinations. A flags switch requires a `default`, because combinations are not limited to individual members.
+
 Switch statements and expressions use these forms:
 
 ```vo4
@@ -944,7 +1039,7 @@ string v_label = switch (v_status) {
 };
 ```
 
-Supported patterns are constant values (including enum members), `null`, runtime class types, and shallow positional struct destructuring:
+Supported patterns are constant values (including enum members), `null`, runtime class types, and positional struct destructuring, including nested structs:
 
 ```vo4
 switch (w_animal) {
@@ -959,7 +1054,7 @@ int64 v_number = switch (v_point) {
 };
 ```
 
-Object pattern bindings use `w_` and remain weak; struct fields bind in declaration order to independent `v_` copies. `_` can ignore a struct field. Subjects are evaluated once, arms never fall through, and `break` exits the nearest switch or loop while `continue` targets the nearest loop. Enum switches without `default` must cover every member, plus `null` for nullable enums. Switch expressions require all enum members, both bool values, or a `default`. Nested, collection/rest, and custom-extractor patterns are deferred.
+Object pattern bindings use `w_` and remain weak; struct fields bind in declaration order to independent `v_` copies. `_` can ignore a struct field. Nested struct patterns must match the corresponding field's exact struct type and bind all its fields. Subjects are evaluated once, arms never fall through, and `break` exits the nearest switch or loop while `continue` targets the nearest loop. Enum switches without `default` must cover every member, plus `null` for nullable enums. Switch expressions require all enum members, both bool values, or a `default`. Collection/rest and custom-extractor patterns are deferred.
 
 ## Still to specify
 
@@ -991,7 +1086,27 @@ void main() {
 - Generic functions follow the existing module visibility and import rules. One generic declaration per name per module is supported. For a call without explicit type arguments, an ordinary function of the same name and arity takes precedence under the current overload rules.
 - The compiler checks the body for each used type tuple and emits one concrete C function per tuple. Recursive calls reuse an existing specialization with the same arguments. The compiler limits a build to 1,024 specializations.
 - Explicit and inferred calls share the same specialization for the same type tuple. It uses normal value copying and scope cleanup, including cleanup of live string values in both caller and callee when an allocation fails.
-- Partial type-argument lists, additional function constraints, and generic methods are future milestones.
+- Partial type-argument lists and additional function constraints are future milestones.
+
+### Generic methods
+
+Classes and structs, including generic classes and structs, can declare generic methods with the same constraints, explicit arguments, inference, and specialization rules as generic functions. Class methods may also be `static`:
+
+```vo4
+class Report {
+    string line<T : value>(string v_label, T v_value) {
+        return `${v_label}: ${v_value}`;
+    }
+}
+
+void main() {
+    Report s_report = new Report();
+    print(s_report.line("Quantity", 3));
+    print(s_report.line<bool>("Paid", true));
+}
+```
+
+On a generic type, the owner type arguments are fixed by the receiver and the method's own arguments are explicit or inferred independently. Static calls use `GenericClass<Concrete>.method<T>(...)`. A method type parameter cannot reuse an enclosing type parameter's name. Instance methods use ordinary class weak-receiver and struct value/mutation rules. Generic method calls use the existing value and weak-reference cleanup rules, including exception and allocation-failure cleanup. Generic methods cannot be virtual, abstract, or overrides, and do not implement interface requirements. Generic interface methods and generic enum methods are not yet supported.
 
 ### Weak parameters constrained by object
 

@@ -6,11 +6,15 @@ VO4 is an experimental programming language. The compiler is written in C and tr
 
 The compiler currently supports functions and control flow, structs, classes, enums, switch statements and expressions, weak and embedded object references, inheritance and interfaces, strings, lists, maps, sets, modules, and a subset of generics. Examples and tests under `language_synx_sample/` show the implemented surface.
 
-The implementation is a subset of the broader design. Custom exceptions, typed and universal catches, rethrow, cleanup during exception propagation, and `finally` are implemented. Invalid checked enum conversion raises the catchable `EnumConversionError`; bounded filesystem reads and writes raise a catchable `FileError`. Other built-in runtime faults and out-of-memory conditions are not catchable. Native FFI is partially implemented for Windows x64 with the bundled TCC backend. Flags, coroutines and tasks, isolates and channels, and async I/O remain future work. Switch patterns are limited to constants, null, runtime class types, and shallow struct destructuring. See the [implementation roadmap](language-design-v1-corrected.md#16-implementation-roadmap) and [syntax decisions](syntax_design_decision.md).
+The implementation is a subset of the broader design. Custom exceptions, typed and universal catches, rethrow, cleanup during exception propagation, and `finally` are implemented. Invalid checked enum or flags conversion raises the catchable `EnumConversionError`; bounded filesystem reads and writes raise a catchable `FileError`, and owned native-string conversion raises a catchable `NativeStringError`. Other built-in runtime faults and out-of-memory conditions are not catchable. Native FFI is partially implemented for Windows x64 with the bundled TCC backend. Coroutines and tasks, isolates and channels, and async I/O remain future work. Switch patterns support constants, null, runtime class types, and nested struct destructuring. See the [implementation roadmap](language-design-v1-corrected.md#16-implementation-roadmap) and [syntax decisions](syntax_design_decision.md).
 
 Packages can list precompiled C headers and libraries in `vo4.toml`; see the [native interoperability syntax](syntax_design_decision.md#initial-c-interoperability-milestone).
 
-On Windows, `import builtin.filesystem as fs;` provides synchronous bounded reads and writes with a `NativeBuffer`. Writes require an existing file and do not truncate it; see the [filesystem syntax and error contract](syntax_design_decision.md#built-in-filesystem).
+On Windows, `import builtin.filesystem as fs;` provides synchronous bounded reads and writes with a `NativeBuffer`, file creation and truncation, metadata, directory creation and listing, removal, and rename without replacement. Writes require an existing file and do not truncate it. The API is designed for portability, but non-Windows backends are not yet implemented; see the [filesystem syntax and error contract](syntax_design_decision.md#built-in-filesystem).
+
+An owned `NativeResource` can copy a bounded, NUL-terminated UTF-8 string using `copyUtf8Z` inside `unsafe`. The bound must be the actual readable extent; see the [native string contract](syntax_design_decision.md#owned-native-strings).
+
+`NativeBuffer.resize(size)` preserves the retained bytes and zero-initializes growth. Native access must not overlap resizing; see the [native buffer contract](syntax_design_decision.md#initial-c-interoperability-milestone).
 
 The allocation-probe tests track live allocation blocks and requested bytes, reject unknown/double frees, and require all tracked allocations to be released at process exit. They also sweep injected allocation failures and self-test leak detection. This is stronger regression evidence, not a formal memory-safety proof.
 
@@ -52,6 +56,14 @@ These examples cover the newer implemented features. Output values in the table 
 | [60_order_invoice](language_synx_sample/60_order_invoice/main.vo4) | Calculate an invoice in cents and reject an invalid order line | `tea`, `500`, `coffee`, `375`, `Subtotal in cents:`, `875`, `Total in cents:`, `1000`, `Invalid order line:`, `invalid` |
 | [61_filesystem_read](language_synx_sample/61_filesystem_read/reader/main.vo4) | Read bytes at offsets, including a short read and EOF | `4`, `86`, `33`, `true`, `0` |
 | [62_filesystem_errors](language_synx_sample/62_filesystem_errors/errors/main.vo4) | Zero-capacity read and catchable open, offset, and directory errors | `0`, `open`, `false`, `offset`, `type` |
+| [63_owned_native_string](language_synx_sample/63_owned_native_string/native_demo/main.vo4) | Bounded UTF-8 copy, catchable error, and independent string lifetime | `unterminated`, `3`, `true`, `false`, `true`, `0` |
+| [64_flags](language_synx_sample/64_flags/main.vo4) | Flag combinations, membership, masked complement, and checked conversion | `true`, `false`, `4`, `true` |
+| [65_filesystem_create](language_synx_sample/65_filesystem_create/create/main.vo4) | Exclusively create, write, and truncate a file | `3`, `1`, `86` |
+| [66_filesystem_directory](language_synx_sample/66_filesystem_directory/demo/main.vo4) | Inspect a directory and list its immediate names | `true`, `true` |
+| [67_filesystem_cleanup](language_synx_sample/67_filesystem_cleanup/demo/main.vo4) | Create, rename, and remove a temporary file and directory | `true`, `false` |
+| [68_nested_patterns](language_synx_sample/68_nested_patterns/main.vo4) | Destructure a delivery and its nested address | `order-42`, `Hanoi` |
+| [69_generic_methods](language_synx_sample/69_generic_methods/main.vo4) | Format values of different types with one method | `Item: tea`, `Quantity: 3`, `Paid: true` |
+| [70_generic_type_methods](language_synx_sample/70_generic_type_methods/main.vo4) | Generic methods on a generic class and struct | `tea: 3`, `Product 42, quantity 3` |
 
 In example 52, the closure captures the original factor by value. In example 54, the borrowed pointer refers to C static storage and must not be freed; the owned resource is automatically closed when an exception leaves its scope, as shown by the active-resource count.
 
@@ -62,7 +74,7 @@ $vo4c = (Resolve-Path '.\transpiler\dist\executable\vo4c.exe').Path
 $tcc = (Resolve-Path '.\transpiler\dist\executable\tcc\tcc.exe').Path
 ```
 
-For examples 49–52 and 59–60, compile and run the desired source, for example:
+For examples 49–52, 59–60, and 64, compile and run the desired source, for example:
 
 ```powershell
 & $vo4c '.\language_synx_sample\49_exceptions\main.vo4'
@@ -127,5 +139,27 @@ try {
 ```
 
 Example 61 reads the included `message.txt`; its final short read contains the file's line ending. Example 62 assumes `missing-vo4-example.bin` does not exist in its directory. A successful zero-capacity read is not an EOF test.
+
+Example 65 creates `vo4-new-example.bin` in its working directory and fails rather than overwriting it if it already exists:
+
+```powershell
+Push-Location '.\language_synx_sample\65_filesystem_create'
+try {
+    & $vo4c '.\create\main.vo4'
+    if ($LASTEXITCODE -eq 0) { & '.\create\main.exe' }
+} finally { Pop-Location }
+```
+
+For example 63, build the C adapter and run the Vo4 program:
+
+```powershell
+$native = Join-Path (Get-Location) 'language_synx_sample\63_owned_native_string'
+& $tcc -c -o "$native\api.o" "$native\api.c"
+if ($LASTEXITCODE -ne 0) { throw 'C compilation failed' }
+& $tcc -ar rcs "$native\api.a" "$native\api.o"
+if ($LASTEXITCODE -ne 0) { throw 'Native archive failed' }
+& $vo4c --c-header "$native\api.h" --native-lib "$native\api.a" "$native\native_demo\main.vo4"
+if ($LASTEXITCODE -eq 0) { & "$native\native_demo\main.exe" }
+```
 
 See [syntax decisions](syntax_design_decision.md), [language design decisions](language-design-decisions.md), and [examples](language_synx_sample).

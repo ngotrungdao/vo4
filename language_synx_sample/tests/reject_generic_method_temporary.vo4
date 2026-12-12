@@ -1,0 +1,8 @@
+struct Counter {
+    int64 v_count;
+    T update<T : value>(T v_input) {
+        this.v_count = 1;
+        return v_input;
+    }
+}
+void main() { print(Counter(0).update(1)); }

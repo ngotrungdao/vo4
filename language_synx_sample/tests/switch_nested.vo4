@@ -1,0 +1,25 @@
+struct Label {
+    string v_text;
+    int64 v_number;
+}
+
+struct Parcel {
+    Label v_label;
+    string v_destination;
+}
+
+void main() {
+    Parcel v_parcel = Parcel(Label(`order:${42}`, 42), "home");
+    string v_result = switch (v_parcel) {
+        case Parcel(Label(v_text, v_number), _) => v_text,
+        default => "missing"
+    };
+    v_parcel.v_label.v_text = "changed";
+    print(v_result);
+    switch (v_parcel) {
+        case Parcel(Label(v_current, _), v_destination):
+            print(v_current);
+            print(v_destination);
+        default: print("missing");
+    }
+}

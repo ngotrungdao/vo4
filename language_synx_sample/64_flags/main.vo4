@@ -1,0 +1,15 @@
+flags Permission {
+    Read,
+    Write,
+    Execute
+}
+
+void main() {
+    Permission v_access = Permission.Read | Permission.Write;
+    print(v_access.has(Permission.Read));
+    print(v_access.has(Permission.Execute));
+    print((~v_access).toInt64());
+
+    Permission? v_invalid = Permission.tryFromInt64(8);
+    print(v_invalid == null);
+}

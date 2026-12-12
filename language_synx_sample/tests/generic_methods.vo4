@@ -1,0 +1,102 @@
+class Note { int64 v_value; }
+class Formatter {
+    T identity<T : value>(T v_value) {
+        return v_value;
+    }
+
+    static T echo<T : value>(T v_value) {
+        return v_value;
+    }
+
+    T defaultValue<T : value>() { T v_value; return v_value; }
+    T same<T : value>(T v_first, T v_second) { return v_first; }
+    T? optional<T : value>(T? v_value) { return v_value; }
+
+    int64 read<T : object>(T w_value) {
+        return w_value?.v_value ?? -1;
+    }
+
+    T withNote<T : value>(T v_value, Note w_note) {
+        return v_value;
+    }
+
+    T repeat<T : value>(T v_value, int64 v_count) {
+        if (v_count == 0) { return v_value; }
+        return this?.repeat<T>(v_value, v_count - 1) ?? v_value;
+    }
+
+    T first<T : value, U : value>(T v_value, {U v_other}) {
+        return this?.identity<T>(v_value) ?? v_value;
+    }
+}
+
+class Settings {
+    static string v_value = Formatter.echo(`static:${12}`);
+}
+
+class SpecialFormatter extends Formatter {}
+
+struct Holder {
+    string v_label;
+
+    T select<T : value>(T v_value) {
+        return v_value;
+    }
+
+    T rename<T : value>(string v_label, T v_value) {
+        this.v_label = v_label;
+        return v_value;
+    }
+
+    T change<T : value>(T v_value) {
+        switch (true) {
+            case true: this.v_label = "switch";
+            default: this.v_label = "other";
+        }
+        return v_value;
+    }
+
+    int64 readNote<T : object>(T w_note) {
+        return w_note?.v_value ?? -1;
+    }
+}
+
+void main() {
+    Formatter s_formatter = new Formatter();
+    print(s_formatter.identity(42));
+    print(s_formatter.identity<string>(`item:${7}`));
+    print(Formatter.echo("static"));
+    string v_empty = s_formatter.defaultValue();
+    print(v_empty == "");
+    print(s_formatter.first("named", v_other: 5));
+    print(s_formatter.same(s_formatter.defaultValue(), "inferred") == "");
+    string? v_missing = s_formatter.optional<string>(null);
+    print(v_missing == null);
+    string? v_present = s_formatter.optional("present");
+    print((v_present ?? "") == "present");
+    print(Settings.v_value);
+    Note s_note = new Note();
+    s_note.v_value = 9;
+    print(s_formatter.read(s_note));
+    print(s_formatter.read<Note>(null));
+    print(s_formatter.withNote("fixed", s_note));
+    print(s_formatter.repeat(`recursive:${2}`, 2));
+    Note w_expired;
+    {
+        Note s_temporary = new Note();
+        w_expired = s_temporary;
+    }
+    print(s_formatter.read(w_expired));
+    SpecialFormatter s_special = new SpecialFormatter();
+    print(s_special.identity("inherited"));
+    Holder v_holder = Holder("before");
+    print(v_holder.select<int64>(3));
+    print(v_holder.rename("after", `value:${4}`));
+    print(v_holder.v_label);
+    print(v_holder.change(8));
+    print(v_holder.v_label);
+    print(v_holder.readNote(s_note));
+    Holder v_copy = s_formatter.identity(v_holder);
+    v_holder.v_label = "later";
+    print(v_copy.v_label);
+}

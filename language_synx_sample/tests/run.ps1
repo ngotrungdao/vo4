@@ -79,14 +79,22 @@ try {
         & (Join-Path $PSScriptRoot 'native_buffer_tests.ps1') -Compiler $compiler -Tcc $tcc
         & (Join-Path $PSScriptRoot 'native_integer_tests.ps1') -Compiler $compiler -Tcc $tcc
         & (Join-Path $PSScriptRoot 'native_resource_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'native_string_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'flags_tests.ps1') -Compiler $compiler
         & (Join-Path $PSScriptRoot 'filesystem_tests.ps1') -Compiler $compiler -Tcc $tcc
         & (Join-Path $PSScriptRoot 'filesystem_write_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'filesystem_mutation_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'filesystem_directory_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'filesystem_removal_tests.ps1') -Compiler $compiler -Tcc $tcc
+        & (Join-Path $PSScriptRoot 'generic_method_package_tests.ps1') -Compiler $compiler
         & (Join-Path $PSScriptRoot 'example_tests.ps1') -Compiler $compiler -Tcc $tcc
         $cases = @(
             @{ Name = 'unsafe_blocks'; Status = 0; Output = "true`ntrue`n42`ntrue`n2"; RuntimeValidation = $true },
             @{ Name = 'enums_basic'; Status = 0; Output = "true`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`n3`n3`ntrue`ntrue`nReady`n8`n42`ntrue`ntrue`ncaught conversion`ntrue" },
+            @{ Name = 'flags_basic'; Status = 0; Output = ((@('true') * 4 + @('11','12') + @('true') * 17 + @('invalid','true')) -join "`n") },
             @{ Name = 'enums_exception'; Status = 0; Output = 'true' },
             @{ Name = 'switch_basic'; Status = 0; Output = "true`nsubject evaluated once`ntrue`ngreen`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue`ntrue" },
+            @{ Name = 'switch_nested'; Status = 0; Output = "order:42`nchanged`nhome" },
             @{ Name = 'exception_basic'; Status = 0; Output = "7`nproblem`nfinally" },
             @{ Name = 'exception_catch_all'; Status = 0; Output = 'universal catch' },
             @{ Name = 'exception_cleanup'; Status = 0; Output = "9`ntrue" },
@@ -174,6 +182,11 @@ try {
             @{ Name = 'map_stress_shared_collections_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
             @{ Name = 'generic_values'; Status = 0; Output = ((@('true') * 12) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'generic_inference'; Status = 0; Output = ((@('true') * 20) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'generic_methods'; Status = 0; Output = "42`nitem:7`nstatic`ntrue`nnamed`ntrue`ntrue`ntrue`nstatic:12`n9`n-1`nfixed`nrecursive:2`n-1`ninherited`n3`nvalue:4`nafter`n8`nswitch`n9`nswitch" },
+            @{ Name = 'generic_method_receivers'; Status = 0; Output = "original:1`nreplacement`nvalue:2`nupdated" },
+            @{ Name = 'generic_method_exception'; Status = 0; Output = 'failed:item:7' },
+            @{ Name = 'generic_type_methods'; Status = 0; Output = "first:1`n2`n7`n9`n9`n7`nstatic`n3`ninitialized`nvalue`n4`n10`ntrue`ntrue`ndone:5`nupdated`n17`npair`ntrue`noriginal:6`nreplacement" },
+            @{ Name = 'generic_type_method_exception'; Status = 0; Output = "failed:item:7`njob:item:8" },
             @{ Name = 'generic_inferred_string_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'generic_weak'; Status = 0; Output = ((@('true') * 12) -join "`n") },
             @{ Name = 'generic_weak_scope'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 2 },
@@ -199,6 +212,7 @@ try {
             @{ Name = 'generic_embedded_owner_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'generic_string_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'generic_modules'; Sources = @('modules/generic_app/main.vo4'); Status = 0; Output = "true`ntrue`ntrue`ntrue`ntrue" },
+            @{ Name = 'generic_method_modules'; Sources = @('modules/generic_method_app/main.vo4'); Status = 0; Output = "module`n7`nitem:8`ngeneric`n9`nstruct" },
             @{ Name = 'sets'; Status = 0; Output = ((@('true') * 16) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'set_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a set during iteration'; SweepFaults = $true },
             @{ Name = 'set_destination_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a set during iteration'; SweepFaults = $true },
@@ -457,6 +471,19 @@ try {
             reject_enum_implicit_conversion = 'expected State, got int64'
             reject_enum_builtin_override = "enum method 'count' conflicts with a built-in method"
             reject_switch_nonexhaustive = "non-exhaustive switch expression for enum 'State'"
+            reject_switch_nested_type = 'struct pattern type does not match the switch value'
+            reject_switch_nested_arity = "struct pattern for 'Inner' must bind all 2 field(s)"
+            reject_generic_method_conflict = 'conflicting inferred types'
+            reject_generic_method_nongeneric = "method 'get' is not generic"
+            reject_generic_method_virtual = 'generic methods cannot be virtual, abstract, or overrides'
+            reject_generic_method_no_inference = 'cannot infer type arguments'
+            reject_generic_method_temporary = 'struct field assignment requires a mutable local'
+            reject_generic_method_wrong_type = 'expected bool, got int64'
+            reject_generic_type_method_class_shadow = "method type parameter 'T' conflicts with enclosing type parameter"
+            reject_generic_type_method_struct_shadow = "method type parameter 'T' conflicts with enclosing type parameter"
+            reject_generic_type_method_wrong_owner_argument = "expected weak reference to 'Note', got 'Other'"
+            reject_generic_type_method_virtual = 'generic methods cannot be virtual, abstract, or overrides'
+            reject_generic_type_method_constraint = "type argument for 'U' must be a class"
             reject_switch_duplicate = 'duplicate switch pattern'
             reject_switch_null_exhaustiveness = "nullable enum switch expression must include 'case null'"
         }
@@ -479,6 +506,8 @@ try {
 
         $moduleRejections = @{
             generic_private = "'generic_library._copy' is private to module 'generic_library'"
+            generic_method_private = "method '_private' is private"
+            generic_type_method_private = "method '_private' is private"
             private_app = "'geometry._multiply' is private to module 'geometry'"
             internal_app = "'geometry.internal_number' is private to module 'geometry'"
             private_type_app = "'geometry._Hidden' is private to module 'geometry'"

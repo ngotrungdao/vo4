@@ -1,0 +1,12 @@
+class Report {
+    string line<T : value>(string v_label, T v_value) {
+        return `${v_label}: ${v_value}`;
+    }
+}
+
+void main() {
+    Report s_report = new Report();
+    print(s_report.line("Item", "tea"));
+    print(s_report.line("Quantity", 3));
+    print(s_report.line<bool>("Paid", true));
+}

@@ -1,0 +1,10 @@
+class Note {}
+class Other {}
+class Box<T : object> {
+    U method<U : value>(T w_item, U v_value) { return v_value; }
+}
+void main() {
+    Box<Note> s_box = new Box<Note>();
+    Other s_other = new Other();
+    print(s_box.method(s_other, 1));
+}

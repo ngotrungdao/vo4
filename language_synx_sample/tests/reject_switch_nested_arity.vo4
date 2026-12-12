@@ -1,0 +1,8 @@
+struct Inner { int64 v_first; int64 v_second; }
+struct Outer { Inner v_inner; }
+void main() {
+    Outer v_value = Outer(Inner(1, 2));
+    switch (v_value) {
+        case Outer(Inner(v_first)): print(v_first);
+    }
+}

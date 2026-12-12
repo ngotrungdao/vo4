@@ -24,6 +24,7 @@ exception Problem { int64 v_code; }
 int64 throwing() { throw Problem(7); }
 int64 byteIndex() { print(10); return 0; }
 int64 byteValue() { print(11); return 42; }
+int64 newSize() { print(12); return 5; }
 void temporaryBuffer() {
     NativeBuffer s_temporary = new NativeBuffer(2);
     s_temporary[0] = 4;
@@ -58,9 +59,25 @@ void main() {
     catch (Problem v_sumProblem) { print(v_sumProblem.v_code); }
     try { temporaryBuffer(); }
     catch (Problem v_otherProblem) { print(v_otherProblem.v_code); }
+    s_bytes.resize(newSize());
+    print(s_bytes.count());
+    print(s_bytes[0]); print(s_bytes[2]); print(s_bytes[3]); print(s_bytes[4]);
+    s_bytes.resize(1);
+    print(s_bytes.count()); print(s_bytes[0]);
+    s_bytes.resize(3);
+    print(s_bytes[0]); print(s_bytes[1]); print(s_bytes[2]);
+    try { s_bytes.resize(throwing()); }
+    catch (Problem v_resizeProblem) { print(v_resizeProblem.v_code); }
+    print(s_bytes.count()); print(s_bytes[0]);
+    s_bytes.resize(0);
+    print(s_bytes.count());
+    unsafe { print(native_zero(s_bytes, s_bytes.count())); }
+    s_bytes.resize(0);
+    s_bytes.resize(2);
+    print(s_bytes[0] + s_bytes[1]);
 }
 '@
-$expected = "3`n0`n256`n10`n11`n42`n3`n65`n0`n255`n320`n1`n320`n1`n0`n0`n7`n7`n9"
+$expected = "3`n0`n256`n10`n11`n42`n3`n65`n0`n255`n320`n1`n320`n1`n0`n0`n7`n7`n9`n12`n5`n65`n255`n0`n0`n1`n65`n65`n0`n0`n7`n3`n65`n0`n1`n0"
 $headerText = @'
 #include <stdint.h>
 int64_t native_fill(void *, int64_t);
@@ -144,6 +161,9 @@ try {
         @{ Source = 'extern "C" int64 native_sum(const nativebuffer v_data, int64 v_length); void main() { NativeBuffer s_buffer = new NativeBuffer(1); native_sum(s_buffer, 1); }'; Error = 'requires an unsafe block' },
         @{ Source = 'void main() { NativeBuffer s_buffer = new NativeBuffer(); }'; Error = 'expects one positional size' },
         @{ Source = 'void main() { NativeBuffer s_buffer = new NativeBuffer(1); s_buffer.add(1); }'; Error = 'supports only count()' },
+        @{ Source = 'void main() { NativeBuffer s_buffer = new NativeBuffer(1); s_buffer.resize(); }'; Error = 'expects one positional size' },
+        @{ Source = 'void main() { NativeBuffer s_buffer = new NativeBuffer(1); s_buffer.resize(1, 2); }'; Error = 'expects one positional size' },
+        @{ Source = 'void main() { NativeBuffer s_buffer = new NativeBuffer(1); s_buffer.resize("bad"); }'; Error = 'expected int64' },
         @{ Source = 'void main() { NativeBuffer s_buffer = new NativeBuffer(1); NativePtr v_pointer = s_buffer; }'; Error = 'can only be used for field access' },
         @{ Source = 'void main() { NativeBuffer s_buffer = new NativeBuffer(1); for (int64 v_byte in s_buffer) {} }'; Error = 'NativeBuffer iteration is not supported' },
         @{ Source = 'alias Check = int64 Function(); void main() { NativeBuffer s_buffer = new NativeBuffer(1); Check s_check = () { return s_buffer[0]; }; }'; Error = 'closure cannot capture strong owner' }
@@ -159,6 +179,8 @@ try {
     }
     $faults = @(
         @{ Code = 'NativeBuffer s_buffer = new NativeBuffer(-1);'; Error = 'size out of range' },
+        @{ Code = 'NativeBuffer s_buffer = new NativeBuffer(1); s_buffer.resize(-1);'; Error = 'size out of range' },
+        @{ Code = 'NativeBuffer s_buffer = new NativeBuffer(1); s_buffer.resize(0); print(s_buffer[0]);'; Error = 'index out of bounds' },
         @{ Code = 'NativeBuffer s_buffer = new NativeBuffer(0); print(s_buffer[0]);'; Error = 'index out of bounds' },
         @{ Code = 'NativeBuffer s_buffer = new NativeBuffer(1); print(s_buffer[-1]);'; Error = 'index out of bounds' },
         @{ Code = 'NativeBuffer s_buffer = new NativeBuffer(1); s_buffer[1] = 1;'; Error = 'index out of bounds' },
