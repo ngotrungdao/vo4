@@ -1,0 +1,8 @@
+class Animal {}
+class Pet extends Animal {}
+class Restricted<X : Animal> {}
+interface Reader { void read<T : Restricted<U>, U : object>(T w_item, U w_other); }
+class Bad implements Reader {
+    void read<T : Restricted<U>, U : Pet>(T w_item, U w_other) {}
+}
+void main() {}

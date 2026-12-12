@@ -274,7 +274,7 @@ void main() {
 
 Lists start empty. Create them with `new List<...>()` in an `s_` local or an `e_` field. A `w_` reference can observe an existing list.
 
-All lists support `count()`, `isEmpty()`, and `clear()`. The first two return `int64` and `bool`, respectively. `count()` includes null weak-list slots and null value entries. Use `?.` on weak and embedded lists. An absent receiver yields null for both queries and skips `clear()`.
+All lists support `count()`, `isEmpty()`, and `clear()`. The first two return `int64` and `bool`, respectively. `count()` includes null value entries. Use `?.` on weak and embedded lists. An absent receiver yields null for both queries and skips `clear()`.
 
 `clear()` keeps the list alive and releases its backing storage. It releases owned value buffers, drops weak handles, or destroys embedded elements and their subtrees, according to the element type. The empty list can be used again immediately. Clearing a list during iteration raises a runtime error before removing any entries.
 
@@ -283,28 +283,28 @@ All list types support `capacity()` and `reserve(minCapacity)`. Capacity is the 
 | Element type | Example | Element behavior |
 | --- | --- | --- |
 | Value | `List<int64>`, `List<string?>`, `List<Point>` | Stores a copy of each value. Reads also copy the value. |
-| Weak reference | `List<weak Person>` | Stores a weak handle to an existing object, or null. The target's owner controls its lifetime. |
+| Weak reference | `List<weak Person>` | Stores a weak handle to an existing live object. The target's owner controls its lifetime. |
 | Embedded object | `List<embed Person>` | Creates and owns its elements directly. |
 
 For value and weak-reference lists, use `add(value)` to append, `list[i]` to read, `list[i] = value;` to replace, and `removeAt(i)` to remove. Indices are zero-based and invalid indices on a live list raise a runtime error. Weak and embedded list references use `?.` for methods and `?.[i]` for reads and assignments. If the list is absent or expires before access, operations are skipped and reads yield null.
 
 `insertAt(index, value)` shifts later entries one position to the right. For an embedded list, use `insertAt(index, new T(...))` to construct a child under the list's ownership, just as with `add(new T(...))`. Valid positions range from zero through `count()`, inclusive. The runtime checks the index before evaluating the element and rechecks the receiver and index before insertion. Insertion during active iteration raises a runtime error.
 
-`replaceAt(index, value)` replaces the entry at an existing index and keeps the count and indices unchanged. For value and weak lists, it follows indexed assignment rules and is allowed during iteration. Embedded lists use `replaceAt(index, new T(...))`. The old subtree is destroyed at commit, after the replacement has been constructed and the receiver and index have been rechecked. Embedded replacement during active iteration raises a runtime error.
+`replaceAt(index, value)` replaces the entry at an existing index. For value and weak lists, it follows indexed assignment rules; replacing a weak entry with null or an expired reference removes it and shifts later indices. Such removal is not allowed during iteration. Embedded lists use `replaceAt(index, new T(...))`. The old subtree is destroyed at commit, after the replacement has been constructed and the receiver and index have been rechecked. Embedded replacement during active iteration raises a runtime error.
 
 `List<string>.join(separator)` returns a new string with the separator inserted between consecutive entries. An empty list produces an empty string. Empty entries still take part, and an empty separator concatenates the entries directly. Use `?.join(separator)` on a weak or embedded list. The result is null if the receiver is absent or expires while the separator is evaluated.
 
 Value lists support `contains(value)` and `indexOf(value)` using the element type's `==` rules. `contains` returns `bool`; `indexOf` returns the first zero-based matching slot as `int64`, or `-1` if there is no match. Nullable elements compare equal to null only when absent. A call through `?.` returns null if the list is absent or expires while evaluating the search value.
 
-Weak and embedded lists support the same methods with a compatible object reference or `null`. A live reference matches by object identity. An expired reference behaves like `null` and matches the first null slot in a weak list. Embedded lists have no null slots, so a null or expired search value yields `false` or `-1`.
+Weak and embedded lists support the same methods with a compatible object reference or `null`. A live reference matches by object identity. A null or expired search value yields `false` or `-1`.
 
-`lastIndexOf(value)` works on all list types and uses the same rules as `indexOf(value)`, scanning from the end. It returns the last matching zero-based index or `-1`. For a weak list, null or an expired reference searches for the last null slot. Through `?.`, an absent or expired list returns null.
+`lastIndexOf(value)` works on all list types and uses the same rules as `indexOf(value)`, scanning from the end. It returns the last matching zero-based index or `-1`. Through `?.`, an absent or expired list returns null.
 
 All list types support `remove(value)`. It applies the same matching rules as `indexOf`, removes only the first match, and returns `true` on removal or `false` when no entry matches. It uses the same cleanup as `removeAt`: release the value's resources or weak handle, or destroy the embedded subtree. An actual removal during iteration raises a runtime error. A search that finds no match leaves iteration active. Through `?.`, an absent or expired list returns null.
 
-`removeAll(value)` uses the same rules as `remove(value)` and returns the number of entries removed as `int64`. It preserves the relative order of surviving entries and retains the list's capacity. On a weak list, a null or expired search value removes all null slots. On an embedded list, a live object can match at most one entry. An absent or expired receiver accessed through `?.` returns null.
+`removeAll(value)` uses the same rules as `remove(value)` and returns the number of entries removed as `int64`. It preserves the relative order of surviving entries and retains the list's capacity. On an embedded list, a live object can match at most one entry. An absent or expired receiver accessed through `?.` returns null.
 
-When a target is destroyed, every weak-list entry that refers to it becomes null in place and releases its stored handle immediately. The list keeps its length and indices, and active iteration continues. Use `removeExpired()` to compact the list by removing null slots and return the number removed. Replacing or removing a live entry, or destroying the list, releases its stored handle.
+Weak-list insertion rejects null or expired references. Assigning one to an existing index removes that entry. When a target is destroyed, all entries referring to it are removed and their handles released; later indices shift. Active iteration continues safely and skips removed entries. `removeExpired()` is retained for compatibility and returns zero after automatic cleanup. Replacing or removing a live entry, or destroying the list, releases its stored handle. Capacity can remain allocated after entries are removed. This changes the earlier behavior that retained null slots.
 
 ### Embedded elements
 
@@ -331,13 +331,20 @@ for (Nút w_nút in s_các_nút) {
 
 `for (T w_item in source)` works with `List<embed T>` and `List<weak T>`. Use `for (T v_item in source)` with `List<T>` to copy each value. The type must match the element type and the body must use braces. The source is evaluated once. Iteration follows index order. An empty or absent list runs no iterations. If the original list is destroyed or replaced during the body, iteration ends before the next element.
 
-Each reference iteration creates a scoped weak binding. Expired weak entries are visited as null. A copy stored in another weak binding can outlive the loop and expires when its target is destroyed. Fallthrough, `continue`, `break`, and `return` clean up the iteration binding automatically.
+Each reference iteration creates a scoped weak binding. If its target dies during the body, that binding becomes null. A copy stored in another weak binding can outlive the loop and expires when its target is destroyed. Fallthrough, `continue`, `break`, and `return` clean up the iteration binding automatically.
 
-Appending or removing elements in an actively iterated list raises a runtime error, including when a method or another weak reference attempts the change. Updating an object's fields and replacing a value or weak entry at an existing index are allowed. Nested loops may read the same list. Structural changes can resume once every loop over that list has exited.
+Explicitly appending or removing elements in an actively iterated list raises a runtime error, including when a method or another weak reference attempts the change. Updating an object's fields and replacing a value or a live weak entry at an existing index are allowed. Nested loops may read the same list. Structural changes can resume once every loop over that list has exited.
 
 ## Maps
 
-`Map<K, V>` stores unique keys and value entries. Use `Map<K, weak T>` to store weak references to managed objects, and `Map<K, embed T>` to own objects. Create a map with `new Map<...>()` in an `s_` local or an `e_` field. A `w_` reference can observe it. Supported key types are `int64`, `bool`, `string`, and structs made recursively from eligible key fields. Value maps support nullable values and structs.
+`Map<K, V>` stores unique keys and value entries. Use `Map<K, weak T>` to store weak references to managed objects, and `Map<K, embed T>` to own objects. Create a map with `new Map<...>()` in an `s_` local or an `e_` field. A `w_` reference can observe it. Supported value key types are `int64`, `bool`, `string`, enums, flags, and structs made recursively from eligible key fields. Value maps support nullable values and structs.
+
+`Map<weak T, V>` uses non-owning object-identity keys and supports value types or weak object references for `V`. Embedded values with weak keys and embedded object keys remain planned; see [planned object-identity collections](language-design-decisions.md#planned-object-identity-collections).
+
+Weak sets and weak-key maps can be disabled independently at compile time with
+`--no-weak-sets` and `--no-weak-map-keys`, respectively. Both are enabled by
+default; the switches also apply to imported modules and package dependencies.
+Existing executables must be rebuilt to apply either switch.
 
 | Operation | Behavior |
 | --- | --- |
@@ -347,13 +354,17 @@ Appending or removing elements in an actively iterated list raises a runtime err
 | `map.containsKey(key)` | Checks whether the key exists, including when its value is null. |
 | `map.remove(key)` | Removes an entry, releases its key and value, and returns whether it was found. |
 | `map.count()`, `map.isEmpty()`, `map.clear()` | Read the entry count, test for emptiness, or release all entries and internal buffers. |
-| `map.removeExpired()` | For a weak map, removes entries that have null values and returns the number removed. |
-| `for (K v_key in map)` | Iterates over copies of the keys in insertion order. Updating an existing value preserves its position. |
+| `map.removeExpired()` | For a weak-value map, retained for compatibility; returns zero after automatic cleanup. |
+| `for (K v_key in map)` | Iterates over copies of the keys in insertion order; use `T w_key` for weak object keys. Updating an existing value preserves its position. |
 | `for (K v_key, V v_value in map)` | Iterates over key and value copies in insertion order. Use `T w_value` as the second binding for weak and embedded maps. |
 
 Use `?.[key]` and `?.method(...)` with weak or embedded map references. The runtime rechecks the map after evaluating arguments. An absent or expired receiver skips the operation and yields null when it would otherwise return a value. Inserting a new key, removing an existing key, or clearing a map during active iteration raises a runtime error.
 
-A weak map accepts existing compatible object references or null. When a target dies, the map releases its stored handle immediately and sets the value to null. The key stays in its original position and `containsKey(key)` stays true. Expiration leaves active iterators valid. `removeExpired()` changes the key set and is forbidden during iteration when it would remove any entries.
+A weak-value map accepts existing compatible live object references. Inserting null or an expired reference raises a runtime error; indexed assignment of one removes the key if present. When a target dies, entries referring to it are removed and their handles and keys released. Active iterators continue safely, skipping removed entries. Explicit removal during iteration still raises a runtime error. Capacity can remain allocated after entries are removed. This changes the earlier behavior that retained keys with null values.
+
+A weak-key map compares object identity. Inserting or assigning with a null or expired key raises a runtime error; lookup and removal with one report a missing key. The key is rechecked after evaluating the value. When a key's target dies, its entry and value are released automatically, including during iteration. Current weak key bindings become null and iterators continue without skipping surviving entries. Destroying the map unregisters its keys without destroying their targets. Retained capacity may reflect the peak live size.
+
+For `Map<weak K, weak V>`, expiration of either target removes the entry and unregisters the other reference, including when both references point to the same object. Inserting requires both targets to be live; assigning a null or expired value removes an existing entry, while a null or expired key is an error.
 
 Embedded maps use `insert(key, new T(...))` for a new key and `replace(key, new T(...))` for an existing key. Indexed access observes the owned object and yields null for a missing key. Replacement destroys the old subtree only after the new one is ready to commit. Removing a key or clearing the map destroys its owned objects. The runtime rejects structural edits through an alias while an element constructor is running.
 
@@ -361,18 +372,22 @@ Key/value iteration binds both values from the current entry before executing th
 
 ## Sets
 
-`Set<T>` stores unique values in insertion order. Supported element types are the same as map keys. Create a set with `new Set<T>()` in an `s_` local or an `e_` field. A `w_` reference can observe an existing set.
+`Set<T>` stores unique values in insertion order. Supported value element types are the same as map keys; `Set<weak T>` stores non-owning references to objects. Create a set with `new Set<T>()` in an `s_` local or an `e_` field. A `w_` reference can observe an existing set.
+
+Embedded object elements are not implemented; see [planned object-identity collections](language-design-decisions.md#planned-object-identity-collections).
 
 | Operation | Behavior |
 | --- | --- |
 | `add(value)` | Returns `true` for a new element and `false` for a duplicate. |
 | `contains(value)`, `remove(value)` | Test membership or remove an element. Both return `bool`. |
 | `count()`, `isEmpty()`, `clear()` | Query or empty the set. |
-| `for (T v_item in set)` | Iterates over copies in insertion order. |
+| `for (T v_item in set)` | Iterates over value copies in insertion order; use `T w_item` for weak object elements. |
 | `union(other, destination)` | Replaces the destination with the left set's values, then the right set's additional values. |
 | `intersection(other, destination)`, `difference(other, destination)` | Replace the destination with matching or remaining values in left-set order. |
 
 Set operations build their result before changing the destination. The destination can be either input set. Allocation failure preserves the existing sets. Changes to a set during active iteration raise a runtime error. Duplicate adds and missing removals leave iteration valid. Through `?.`, an absent set skips the operation and yields null for queries that return a value.
+
+Weak-set membership uses object identity. Adding null or an expired reference raises a runtime error; checking or removing one returns false. When a target dies, its entries are removed automatically, including during iteration. Active iterators continue in order, and a current weak binding becomes null if its target dies. Weak set operations produce non-owning entries and do not extend target lifetimes. Expired entries and their registrations do not accumulate, although capacity can remain at its peak live size.
 
 ## String values
 
@@ -498,6 +513,17 @@ class ConChó extends ĐộngVật {
 
 A base-typed weak variable, field, or parameter can observe a derived object. All views share the same owner and weak control block. Cleanup invalidates weak views before reclaiming the object and releases fields from derived to base.
 
+Concrete and generic classes can extend a specialized generic class. A generic derived class can forward its own type arguments:
+
+```vo4
+class Item {}
+class Box<T : object> {}
+class ItemBox extends Box<Item> {}
+class TaggedBox<T : object> extends Box<T> {}
+```
+
+Base constructors, protected members, virtual dispatch, inherited interfaces, and weak references use the ordinary inheritance rules for each specialization. Type arguments remain invariant. Cycles are rejected, and expanding specialization is limited by the compiler's generic class specialization limit. Extending a type parameter directly, such as `extends T`, is not yet supported.
+
 ## Protected and virtual members
 
 Use `protected` before a field or method declaration to allow access from the declaring class and its subclasses. The member keeps its usual ownership or value prefix. A protected member uses a name without the private underscore.
@@ -525,6 +551,8 @@ A virtual call selects the most-derived override on the live receiver, including
 ## Abstract classes and interfaces
 
 Use `abstract class` for a class that supplies shared state or behavior without allowing direct construction. An abstract class can have fields, constructors, ordinary methods, and bodyless `abstract` methods. Abstract methods are implicitly virtual. Concrete descendants must implement them with `override` before they can be constructed.
+
+Generic classes may also be abstract, for example `abstract class Box<T : object>`. Each specialization follows the same construction, override, weak-reference, and cleanup rules. The abstract methods themselves must not have type parameters.
 
 An `interface` lists public method signatures without bodies. A class declares interfaces with `implements` after its optional `extends` clause. Separate multiple interfaces with commas. A concrete class must supply a matching public implementation, which may be inherited. An ordinary method can implement an interface signature. Use `override` when replacing a virtual or abstract class method.
 
@@ -1083,10 +1111,15 @@ void main() {
 - A top-level generic function declares one or more type parameters, each with a constraint such as `T : value`. A call can omit the type arguments, as in `identity("Bình")`, or supply the full list explicitly, as in `identity<string>("Bình")`. For an explicit call, place `<` immediately after the function name.
 - Inference matches positional and named arguments to their parameter types. A typed argument provides its value type. An expected result type can fill an unresolved parameter, as in `string v_text = default_value();` for a function returning `T`. Numeric literals use a type already determined by the call when possible and otherwise default to `int64` or `float64`. A bare `null` needs another source of type information. Missing or conflicting inference produces a compiler error.
 - A `value` type argument can be a supported primitive, string, nullable value, or declared struct. Value parameters use `v_` or `_v_`. A generic function may also return `void`.
+- Function and method parameters can also use `unmanaged`, `numeric`, or `integer`. `unmanaged` accepts supported numeric and boolean values, enums, their nullable forms, and structs without managed fields (including nested fields); it rejects strings and objects. Currently `numeric` accepts only `int64`, `float32`, and `float64`, and `integer` accepts only `int64`. Nullable type arguments do not satisfy `numeric` or `integer`; a parameter of type `T?` may nevertheless use an underlying non-nullable `T` satisfying the constraint.
+- `T : hashable` accepts exactly the supported `Map` key and `Set` element types, including structs with eligible string fields. It rejects floating-point and nullable types, callable values, objects, and structs containing unsupported fields. Functions, methods, and generic interfaces can use `hashable` directly; generic structs can combine it with `unmanaged`, for example `T : unmanaged & hashable`.
+- A function, method, class, or interface type parameter may name a class or interface constraint, such as `T : Base` or `T : Reader<int64>`. The argument must be a class that is the named class or a subclass, or that implements the named interface directly or through a base class. Generic interface and base specializations are invariant; a constraint can refer to other type parameters, as in `T : Reader<U>`. Type names follow the declaration's module visibility rules.
+- Join constraints on one parameter with `&`, for example `T : Base & Reader` or `T : numeric & integer`. The argument must satisfy every constraint. Object constraints, including named classes and interfaces, cannot be combined with value constraints. Generic class parameters must include `object` or a named constraint; generic struct parameters must include `unmanaged`; generic interface parameters must include `value`, `hashable`, `object`, or a named constraint.
+- A named constraint restricts the class type, not ownership. Function parameters still use weak references, and generic class fields use the usual weak or embedded rules. An interface type itself is not currently accepted as an `object` or named-constraint type argument.
 - Generic functions follow the existing module visibility and import rules. One generic declaration per name per module is supported. For a call without explicit type arguments, an ordinary function of the same name and arity takes precedence under the current overload rules.
 - The compiler checks the body for each used type tuple and emits one concrete C function per tuple. Recursive calls reuse an existing specialization with the same arguments. The compiler limits a build to 1,024 specializations.
 - Explicit and inferred calls share the same specialization for the same type tuple. It uses normal value copying and scope cleanup, including cleanup of live string values in both caller and callee when an allocation fails.
-- Partial type-argument lists and additional function constraints are future milestones.
+- Partial type-argument lists and other function constraints are future milestones.
 
 ### Generic methods
 
@@ -1106,7 +1139,37 @@ void main() {
 }
 ```
 
-On a generic type, the owner type arguments are fixed by the receiver and the method's own arguments are explicit or inferred independently. Static calls use `GenericClass<Concrete>.method<T>(...)`. A method type parameter cannot reuse an enclosing type parameter's name. Instance methods use ordinary class weak-receiver and struct value/mutation rules. Generic method calls use the existing value and weak-reference cleanup rules, including exception and allocation-failure cleanup. Generic methods cannot be virtual, abstract, or overrides, and do not implement interface requirements. Generic interface methods and generic enum methods are not yet supported.
+On a generic type, the owner type arguments are fixed by the receiver and the method's own arguments are explicit or inferred independently. Static calls use `GenericClass<Concrete>.method<T>(...)`. A method type parameter cannot reuse an enclosing type parameter's name. Instance methods use ordinary class weak-receiver and struct value/mutation rules. Generic method calls use the existing value and weak-reference cleanup rules, including exception and allocation-failure cleanup. Generic class methods cannot be declared `virtual`, `abstract`, or `override`; generic enum methods are not yet supported.
+
+### Generic interfaces
+
+```vo4
+interface Reader<T : value> { T read(); }
+class Counter implements Reader<int64> {
+    int64 read() { return 42; }
+}
+
+void main() {
+    Counter s_counter = new Counter();
+    Reader<int64> w_reader = s_counter;
+    print(w_reader?.read());
+}
+```
+
+Generic interfaces accept one or more `value`, `hashable`, `object`, or named class/interface constrained parameters. Each explicitly supplied type tuple defines a distinct, invariant interface type; `Reader<int64>` and `Reader<string>` are not interchangeable. An object-constrained parameter can be used as a weak method parameter under the usual object rules. Ordinary and generic classes can implement a concrete interface specialization, including one formed from the generic class's own type parameters. Implementations must match the substituted signature and follow the same visibility and dispatch rules as non-generic interfaces.
+
+Interfaces, including generic interfaces, can declare generic methods:
+
+```vo4
+interface Converter { T convert<T : integer>(T v_value); }
+class Example implements Converter {
+    T convert<T : numeric>(T v_value) { return v_value; }
+}
+```
+
+An implementation must be public and match the type-parameter count and the substituted parameter and result types, including ownership, nullability, and named parameter labels. Its constraints may be broader: `numeric` accepts every argument permitted by `integer`. The compiler proves supported built-in and named-bound relationships, including dependent bounds and generic inheritance; it reports an error when it cannot prove the relationship. Calls through interface views use explicit or inferred method type arguments and dispatch to the corresponding concrete specialization.
+
+Interface views remain weak and share the object's weak control block. They may also be stored in weak lists or maps; they never own or extend the lifetime of the target. Generic interface type-argument inference remains future work.
 
 ### Weak parameters constrained by object
 
@@ -1161,10 +1224,10 @@ void main() {
 }
 ```
 
-- Declare one or more parameters with `T : object` on a concrete class. Supply every class type argument explicitly in declarations and construction. A fully specialized generic class can serve as a class argument, as in `Owner<Owner<Note>>`.
+- Declare one or more parameters with `T : object` or a named class/interface constraint on a class. Supply every class type argument explicitly in declarations and construction. A fully specialized generic class can serve as a class argument, as in `Owner<Owner<Note>>`.
 - Use `e_` or `_e_` for an embedded field of a type parameter. Initialize the field with `new T(...)` under the ordinary embedded-field rules. The compiler checks the constructor arguments against the concrete class.
 - The compiler emits one concrete class per type tuple. Each instance owns its embedded children. Destroying the owner destroys those children and expires weak observers. If a constructor fails, unwinding releases the child being constructed, any children already attached to the owner, and the owner itself.
-- Generic classes currently support constructors, ordinary methods, and module imports. Generic inheritance, generic interfaces, and inferring type arguments at construction are future milestones.
+- Generic classes currently support constructors, abstract and ordinary methods, interface implementations, inheritance from class specializations, and module imports. Inferring type arguments at construction remains a future milestone.
 
 ### Weak fields
 

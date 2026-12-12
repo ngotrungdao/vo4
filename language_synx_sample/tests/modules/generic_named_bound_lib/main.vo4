@@ -1,0 +1,7 @@
+module generic_named_bound_lib;
+public interface Reader { string read(); }
+public class Base { virtual int64 number() { return 5; } }
+public class Item extends Base implements Reader {
+    string read() { return `item:${7}`; }
+}
+class Hidden {}

@@ -37,7 +37,7 @@ void main() {
     }
 
     print(s_observer.w_base == null && s_observer.w_derived?.v_id == 7 &&
-          s_list[1] == null && s_map["short"] == null);
+          s_list.count() == 1 && s_map.containsKey("short") == false);
     clear_observer(s_observer);
     print(s_observer.w_base == null && s_observer.w_derived == null &&
           s_map["live"]?.v_id == 7 && w_saved?.v_id == 7);

@@ -41,6 +41,6 @@ void main() {
 
     s_groups.clear();
     print(w_left == null && w_right == null && w_left_watch == null && w_right_watch == null);
-    print(w_left_record == null && w_right_record == null && s_external.count() == 2);
-    print(s_external.removeExpired() == 2 && s_external.isEmpty());
+    print(w_left_record == null && w_right_record == null && s_external.isEmpty());
+    print(s_external.removeExpired() == 0 && s_external.isEmpty());
 }

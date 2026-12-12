@@ -31,14 +31,14 @@ void main() {
     s_tree.replaceAt(0, new Branch("C"));
     print(w_a == null && w_old_leaves == null && w_a_leaf == null);
     print(w_b != null && (w_b_leaf?.v_label ?? "") == "B:leaf");
-    print(s_watch.count() == 3 && s_watch.lastIndexOf(null) == 2);
+    print(s_watch.count() == 1 && s_watch.lastIndexOf(null) == -1);
 
     Branch w_new = s_tree[0];
     Leaf w_new_leaf = w_new?.e_leaves?.[1];
-    s_watch.replaceAt(0, w_new_leaf);
-    print(s_watch.removeAll(null) == 1 && s_watch.count() == 2);
+    s_watch.insertAt(0, w_new_leaf);
+    print(s_watch.removeAll(null) == 0 && s_watch.count() == 2);
     print(s_watch.indexOf(w_new_leaf) == 0 && s_watch.indexOf(w_b_leaf) == 1);
     s_tree.clear();
     print(w_new == null && w_new_leaf == null && w_b_leaf == null);
-    print(s_watch.count() == 2 && s_watch.removeExpired() == 2 && s_watch.isEmpty());
+    print(s_watch.count() == 0 && s_watch.removeExpired() == 0 && s_watch.isEmpty());
 }

@@ -1,19 +1,26 @@
 #include "compiler_internal.h"
+#include "compiler.h"
 #include <string.h>
 
 Binding *locals;
 MapType *map_types;
 
-int intern_map_type(Token declaration, Type key, Type value, Token referent) {
+int intern_map_type(Token declaration, Type key, Type value, Token key_referent, Token referent) {
+    if (key == WEAK && ((value == VOID && (vo4_disabled_features & VO4_DISABLE_WEAK_SETS)) ||
+                        (value != VOID && (vo4_disabled_features & VO4_DISABLE_WEAK_MAP_KEYS)))) {
+        locate(declaration);
+        fail("%s are disabled by compiler option", value == VOID ? "weak sets" : "weak map keys");
+    }
     for (MapType *type = map_types; type; type = type->next)
         if (type->key == key && type->value == value &&
-            ((value != WEAK && value != EMBEDDED) ||
-             (token_module(type->referent_name) == token_module(referent) &&
-                               equal(type->referent_name.text, referent.text))))
+            (key != WEAK || same_collection_referent(type->key_referent_name, key_referent)) &&
+            (value != WEAK && value != EMBEDDED ||
+             same_collection_referent(type->referent_name, referent)))
             return type->id;
     MapType *type = allocate(sizeof(*type));
     *type = (MapType){.id = map_types ? map_types->id - 1 : -1, .key = key, .value = value,
-                      .declaration = declaration, .referent_name = referent, .next = map_types};
+                      .declaration = declaration, .key_referent_name = key_referent,
+                      .referent_name = referent, .next = map_types};
     map_types = type;
     return type->id;
 }
@@ -371,6 +378,8 @@ Class *require_class(Token name) {
         locate(name);
         if (find_struct(name))
             fail("struct '%s' is a value and cannot be used as an object reference", name.text);
+        if (generic_interface_export(name) >= 0)
+            fail("generic interface '%s' requires explicit type arguments", name.text);
         if (generic_class_export(name) >= 0)
             fail("generic class '%s' requires explicit type arguments", name.text);
         fail("unknown class '%s'", name.text);
@@ -756,7 +765,7 @@ static void order_classes(void) {
     }
 }
 
-static int same_signature(Function *method, Function *inherited) {
+int same_function_signature(Function *method, Function *inherited) {
     Binding *left = method->parameters, *right = inherited->parameters;
     if (method->type != inherited->type)
         return 0;
@@ -799,7 +808,7 @@ static void validate_inheritance(Class *class_type) {
         if (method->declares_override) {
             if (!inherited || !inherited->virtual_root)
                 fail("method '%s' has no virtual base method to override", method->name.text);
-            if (!same_signature(method, inherited))
+            if (!same_function_signature(method, inherited))
                 fail("override '%s' must match the base signature", method->name.text);
             if (method->protected_member != inherited->protected_member)
                 fail("override '%s' must preserve base visibility", method->name.text);
@@ -840,10 +849,26 @@ static void validate_contracts(Class *class_type) {
         for (InterfaceLink *link = ancestor->interfaces; link; link = link->next) {
             for (Function *required = link->type->methods; required; required = required->next) {
                 Function *implementation = find_method(class_type, required->name.text);
-                if (implementation && (implementation->generic_template || implementation->static_method || implementation->protected_member ||
-                    !same_signature(implementation, required)))
-                    fail("method '%s' must be public and match interface '%s'", required->name.text,
-                         link->type->name.text);
+                if (implementation) {
+                    if (implementation->static_method || implementation->protected_member ||
+                        implementation->generic_template != required->generic_template ||
+                        (required->generic_template ?
+                         !generic_method_signature_matches(implementation, required) :
+                         !same_function_signature(implementation, required)))
+                        fail("method '%s' must be public and match interface '%s'", required->name.text,
+                             link->type->name.text);
+                    if (required->generic_template) {
+                        GenericConstraintRelation relation =
+                            generic_method_constraints_relation(required, implementation);
+                        locate(class_type->name);
+                        if (relation == GENERIC_CONSTRAINTS_INCOMPATIBLE)
+                            fail("method '%s' has constraints incompatible with interface '%s'",
+                                 required->name.text, link->type->name.text);
+                        if (relation == GENERIC_CONSTRAINTS_UNKNOWN)
+                            fail("cannot prove method '%s' accepts all constraints of interface '%s'",
+                                 required->name.text, link->type->name.text);
+                    }
+                }
                 if ((!implementation || implementation->abstract_method) && !class_type->abstract_class)
                     fail("class '%s' must implement '%s.%s'", class_type->name.text,
                          link->type->name.text, required->name.text);
@@ -962,6 +987,10 @@ static void validate_structs(void) {
                     locate(structure->unmanaged_use);
                     fail("generic type argument '%s' must be an unmanaged value", structure->name.text);
                 }
+                if (structure->hashable_use.text && !map_key_supported(structure->type)) {
+                    locate(structure->hashable_use);
+                    fail("generic type argument '%s' must be a hashable type", structure->name.text);
+                }
                 structure->ordered = 1;
                 *tail = structure;
                 tail = &structure->layout_next;
@@ -1069,7 +1098,9 @@ void validate_specialization_types(void) {
             require_visible(structure->external_use, structure->exported);
     }
     for (MapType *type = map_types; type; type = type->next) {
-        if (!map_key_supported(type->key)) {
+        if (type->key == WEAK) {
+            type->key_referent = require_class(type->key_referent_name);
+        } else if (!map_key_supported(type->key)) {
             locate(type->declaration);
             if (type->value == VOID)
                 fail("type '%s' is not a supported set element", type_name(type->key));
@@ -1090,6 +1121,15 @@ static void validate_class_members(Class *class_type) {
         class_type->base = require_class(class_type->base_name);
         if (class_type->base->interface_type)
             fail("extends requires a base class");
+        Class *slow = class_type, *fast = class_type;
+        do {
+            slow = slow ? slow->base : NULL;
+            fast = fast && fast->base ? fast->base->base : NULL;
+            if (slow && slow == fast) {
+                locate(class_type->name);
+                fail("inheritance cycle involving '%s'", class_type->name.text);
+            }
+        } while (slow && fast);
     }
     for (InterfaceLink *link = class_type->interfaces; link; link = link->next) {
         link->type = require_class(link->name);
@@ -1168,10 +1208,43 @@ void validate_late_generic_classes(void) {
         if (!class_type->generic_instance || class_type->ordered)
             continue;
         validate_class_members(class_type);
-        validate_inheritance(class_type);
-        validate_contracts(class_type);
-        class_type->ordered = 1;
     }
+    Class *pending = NULL, **pending_tail = &pending, **tail = &classes;
+    while (*tail) {
+        Class *class_type = *tail;
+        if (!class_type->generic_instance || class_type->ordered) {
+            tail = &class_type->next;
+            continue;
+        }
+        *tail = class_type->next;
+        class_type->next = NULL;
+        *pending_tail = class_type;
+        pending_tail = &class_type->next;
+    }
+    while (pending) {
+        int progress = 0;
+        for (Class **link = &pending; *link;) {
+            Class *class_type = *link;
+            if (class_type->base && !class_type->base->ordered) {
+                link = &class_type->next;
+                continue;
+            }
+            *link = class_type->next;
+            class_type->next = NULL;
+            validate_inheritance(class_type);
+            validate_contracts(class_type);
+            class_type->ordered = 1;
+            *tail = class_type;
+            tail = &class_type->next;
+            progress = 1;
+        }
+        if (!progress) {
+            locate(pending->name);
+            fail("inheritance cycle involving '%s'", pending->name.text);
+        }
+    }
+    validate_late_generic_structs();
+    validate_generic_constraints();
 }
 
 static int same_external_signature(Function *left, Function *right) {
@@ -1190,6 +1263,8 @@ void validate_functions(int require_main) {
     infer_struct_mutation();
     for (Class *class_type = classes; class_type; class_type = class_type->next)
         validate_class_members(class_type);
+    validate_late_generic_structs();
+    validate_generic_constraints();
     order_classes();
     for (Class *class_type = classes; class_type; class_type = class_type->next)
         validate_inheritance(class_type);

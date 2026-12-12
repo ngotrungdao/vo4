@@ -1,0 +1,5 @@
+class Item {}
+void main() {
+    Map<weak Item, string> s_map = new Map<weak Item, string>();
+    s_map.insert(null, "value");
+}

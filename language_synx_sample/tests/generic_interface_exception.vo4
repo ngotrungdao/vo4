@@ -1,0 +1,17 @@
+exception Failure { string v_message; }
+interface Worker<T : value> { void run(T v_item); }
+class FailingWorker implements Worker<string> {
+    void run(string v_item) {
+        string v_message = `failed:${v_item}`;
+        throw Failure(v_message);
+    }
+}
+void main() {
+    FailingWorker s_worker = new FailingWorker();
+    Worker<string> w_worker = s_worker;
+    try {
+        w_worker?.run(`item:${7}`);
+    } catch (Failure v_error) {
+        print(v_error.v_message);
+    }
+}

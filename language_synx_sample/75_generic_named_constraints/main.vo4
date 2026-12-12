@@ -1,0 +1,22 @@
+interface Describer { string describe(); }
+
+class Product implements Describer {
+    string describe() { return "tea"; }
+}
+
+string label<T : Describer>(T w_item) {
+    return w_item?.describe() ?? "unavailable";
+}
+
+class Report<T : Describer> {
+    T w_item;
+    constructor(T w_item) { this.w_item = w_item; }
+    string title() { return `Product: ${this?.w_item?.describe() ?? "unavailable"}`; }
+}
+
+void main() {
+    Product s_product = new Product();
+    print(label(s_product));
+    Report<Product> s_report = new Report<Product>(s_product);
+    print(s_report.title());
+}

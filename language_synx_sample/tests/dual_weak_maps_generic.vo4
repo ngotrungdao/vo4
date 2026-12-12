@@ -1,0 +1,17 @@
+class Number {}
+class Text {}
+class Box<T : object> {}
+class Cache<K : object, V : object> { Map<weak K, weak V> e_map; }
+void main() {
+    Box<Number> s_number = new Box<Number>();
+    Box<Text> s_text = new Box<Text>();
+    Map<weak Box<Number>, weak Box<Text>> s_forward = new Map<weak Box<Number>, weak Box<Text>>();
+    Map<weak Box<Text>, weak Box<Number>> s_reverse = new Map<weak Box<Text>, weak Box<Number>>();
+    s_forward[s_number] = s_text;
+    s_reverse[s_text] = s_number;
+    Cache<Box<Number>, Box<Text>> s_cache = new Cache<Box<Number>, Box<Text>>();
+    s_cache.e_map = new Map<weak Box<Number>, weak Box<Text>>();
+    Map<weak Box<Number>, weak Box<Text>> w_cache = s_cache.e_map;
+    w_cache?.[s_number] = s_text;
+    print(s_forward[s_number] != null && s_reverse[s_text] != null && w_cache?.[s_number] != null);
+}

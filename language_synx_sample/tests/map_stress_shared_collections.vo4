@@ -34,18 +34,16 @@ void main() {
         if (v_key == "first:key") {
             s_owner.replace("first", new Item("new:" + "first"));
             print(w_child == null && w_original == null && w_original_child == null);
-            print(s_first.containsKey("first:key") && s_second.containsKey(1) && s_second[1] == null);
-            print(s_refs[0] == null && s_refs[2] == null);
-        } else if (v_key == "again") {
-            print(w_child == null);
+            print(s_first.containsKey("first:key") == false && s_second.containsKey(1) == false && s_second[1] == null);
+            print(s_refs.count() == 1 && s_refs.indexOf(w_other) == 0);
         }
     }
-    print(v_order == "|first:key|other|again");
-    print(s_first.removeExpired() == 2 && s_second.removeExpired() == 1 && s_refs.removeExpired() == 2);
+    print(v_order == "|first:key|other");
+    print(s_first.removeExpired() == 0 && s_second.removeExpired() == 0 && s_refs.removeExpired() == 0);
     print((s_first["other"]?.v_label ?? "") == "keep:second:child" && s_refs.indexOf(w_other) == 0);
     s_first.clear();
     print(w_other != null && s_second.containsKey(2));
     s_owner.clear();
-    print(w_other == null && s_second[2] == null && s_second.containsKey(2));
-    print(s_refs.count() == 1 && s_refs[0] == null && s_second.removeExpired() == 1);
+    print(w_other == null && s_second[2] == null && s_second.containsKey(2) == false);
+    print(s_refs.isEmpty() && s_second.removeExpired() == 0);
 }

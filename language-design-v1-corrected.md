@@ -40,6 +40,7 @@ If any other historical rule conflicts with this section, this section wins; do 
 - Use existing mechanisms first, then compiler/runtime implementation or standard library. Do not overengineer V1. Defer nonessential optimizations and benchmark before optimizing.
 - Obtain explicit designer approval before introducing any new language mechanism, keyword, syntax or ownership rule. Internal engineering decisions may be made independently.
 - Safety and deterministic cleanup outrank performance; performance remains a primary goal. Release builds retain essential safety checks; proven redundant checks may be removed.
+- Do not prohibit a useful capability solely because it needs careful design when it can preserve ownership and cleanup guarantees. Object-identity map keys and set elements are planned for investigation rather than permanently prohibited.
 - No claim of absolute leak freedom: legitimate retained objects, weak metadata, compiler/runtime defects and arbitrary native code remain possible sources of memory consumption or leaks.
 
 ## 2. Initial language design and syntax
@@ -210,10 +211,11 @@ A null check never turns a weak pointer into a strong one or a permanently valid
 - Fixed Array and dynamic List; value elements inline, weak elements nonowning, embedded elements owned. `List<Person>` ambiguous and prohibited; use `List<weak Person>` or `List<embed Person>`. Embedded elements created directly in collection; no insert existing object/extract/transfer.
 - O(1) indexing, bounds checks, initialized defaults, weak null/embedded empty, inaccessible spare capacity. Explicit embedded creation/destruction; resize value/weak defaults. Invalid index throws even with null-aware access if collection is live.
 - Evaluate collection/index once, revalidate after RHS; position semantics, expired skips, invalid bounds throws. Compound RHS before current value read, checked arithmetic, final access non-suspending.
-- Structural version fail-fast iteration; replacing value/weak not structural, reserve not structural, embedded create/destroy structural. Expired weak entries remain. Iterator compiler-managed, retains weak collection, no raw pointer/escape, expired collection ends, cleanup all exits, prevent version wrap.
+- Explicit structural changes are rejected during iteration; reserve and replacement of a value or live weak entry are not structural. Expiration automatically removes weak entries and adjusts active iterators. Iterator compiler-managed, retains weak collection, no raw pointer/escape, expired collection ends, cleanup all exits, prevent version wrap.
 - Embedded replacement constructs new before destroying old; failure preserves old, no suspension or reentrant structural mutation of same collection.
-- Maps hash table with insertion order; value/weak/embed values. Immutable copied keys: integer/string/char/bool/enum/flags/eligible structs/distinct; no float/nullable/object keys or custom hash/equality V1. Missing null, containsKey, duplicate insert error, replace existing only, value/weak upsert, remove bool. Fail-fast structural iteration, expired weak entries remain. Key evaluated once, revalidate, missing compound throws. Open addressing and separate ordered entries proposed, randomized string hash, geometric growth, failure preserves state, stable embedded identities.
-- Sets same key rules and insertion order, add bool, fail-fast. Set operations use caller-provided results and alias-safe temporary before commit.
+- Maps hash table with insertion order; value/weak/embed values. Current keys include supported immutable copied values and weak object identity with value-type or weak values; float, nullable and embedded object keys and custom hash/equality are not currently supported. Approved object-identity key rules are recorded below. Missing null, containsKey, duplicate insert error, replace existing only, value/weak upsert, remove bool. Explicit structural mutation is forbidden during iteration; expired weak keys or values cause automatic entry removal. Key evaluated once, revalidate, missing compound throws. Open addressing and separate ordered entries proposed, randomized string hash, geometric growth, failure preserves state, stable embedded identities.
+- Current sets use the same value-key rules and insertion order, or weak object identity, with add bool and fail-fast explicit mutation. Set operations use caller-provided results and alias-safe temporary before commit. Approved object-element rules are recorded below.
+- **Partial:** Weak lists, weak sets, weak-value maps, and weak-key maps with value-type or weak values automatically remove expired entries. Embedded object-identity keys and set elements and weak-key maps with embedded values remain planned; embedded set operations remain open. `hashable` behavior is unchanged. See [the decision register](language-design-decisions.md#planned-object-identity-collections).
 - Binary Array<byte>/List<byte> contiguous, explicit endian, safe unaligned access, validate entire range before writes, no partial write/raw pointer, snapshot cross-isolate.
 
 ## 7. Functions, closures and control flow
@@ -380,11 +382,13 @@ Status labels describe the current compiler implementation, not the completeness
 3. **Implemented:** Structs, strings, V1 enums and flags.
 4. **Implemented:** Classes, single ownership, weak references and embedding.
 5. **Partial:** Automatic scope cleanup and allocation-failure behavior have test coverage. The allocation probe tracks live blocks and requested bytes, rejects unknown/double frees, checks for zero tracked allocations at process exit, and self-tests leak detection. Custom exception values, typed/universal catches, rethrow, cleanup during unwinding, and `finally` are implemented; built-in runtime faults and out-of-memory remain uncatchable. This is not a formal memory-safety proof.
-6. **Partial:** Collections, generics, interfaces, inheritance, and documented switch patterns are implemented. Generic methods work on classes and structs, including generic types, excluding virtual and interface methods. Generic inheritance, generic interfaces, and collection/extractor patterns remain unsupported.
+6. **Partial:** Collections, generics, interfaces, inheritance, and documented switch patterns are implemented. Generic functions and methods support `value`, `object`, `unmanaged`, `numeric`, `integer`, `hashable`, and named class/interface constraints within the documented type subset; constraints can be combined with `&`. Generic methods work on classes, structs, and interfaces, including generic types; class generic methods cannot be declared virtual, abstract, or override. Generic interfaces support invariant `value`, `hashable`, `object`, and named class/interface specializations, and classes can extend specialized generic classes, including abstract ones. Direct inheritance from a type parameter and collection/extractor patterns remain unsupported.
 7. **Not implemented:** Stackful coroutines and atomic blocks.
 8. **Not implemented:** Isolates and channels.
 9. **Partial:** C interoperability supports source-file and package builds on Windows x64 with the bundled TCC backend. Async I/O and native library/shared-library output remain unimplemented.
 10. **Partial:** A Windows build and test workflow exists. A standard library, package/build system and broader developer tooling remain future work.
+
+Continue the planned object-identity collection design. Embedded ownership and automatic expiration of weak entries are the approved direction; embedded set operations and some operational details remain open. The current compiler automatically removes expired entries from weak lists and weak-value maps, but still rejects object keys and set elements.
 
 Continue to validate each feature with focused tests before expanding the language. This snapshot should be revised as implementation and test coverage change.
 
@@ -393,6 +397,7 @@ Continue to validate each feature with focused tests before expanding the langua
 - Validate TCC/libtcc integration, C99 lowering, target ABI, native executable/shared-library generation, runtime atomics and platform support. No LLVM substitution without designer approval.
 - Allocation-free iterative destruction metadata/layout; compact header feasibility.
 - Exact grammar, module resolution, file extension, generic ABI and ownership-qualified syntax, overload ranking, protected receiver/override visibility, compound computed properties and readonly embedding.
+- Object-identity collection details: identity representation and address reuse, embedded set operations, automatic expiration and iteration, reentrancy, construction sequencing, argument revalidation, and failure cleanup.
 - Exact finally ordering, cancellation checkpoints/budgets, bare async behavior, task/isolate result API spelling, stack overflow recovery and platform ABI/TLS migration.
 - Channel rendezvous reservation/status/limits, event cursor complexity, timer active cancellation/exception API.
 - Native indefinite calls, callback and release contracts, safe buffer access without new syntax, platform-specific ABI details.

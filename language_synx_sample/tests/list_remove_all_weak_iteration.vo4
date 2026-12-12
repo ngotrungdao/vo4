@@ -4,8 +4,7 @@ void main() {
     List<weak Item> s_items = new List<weak Item>();
     Item s_item = new Item();
     s_items.add(s_item);
-    s_items.add(null);
     for (Item w_item in s_items) {
-        s_items.removeAll(null);
+        s_items.removeAll(s_item);
     }
 }

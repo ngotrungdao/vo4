@@ -1,0 +1,78 @@
+interface Named { string name(); }
+interface Reader<T : object> { int64 read(T w_item); }
+class Note {
+    string v_name;
+    int64 v_number;
+    constructor(string v_name, int64 v_number) {
+        this.v_name = v_name;
+        this.v_number = v_number;
+    }
+}
+class Other {
+    string v_name;
+    int64 v_number;
+    constructor(string v_name, int64 v_number) {
+        this.v_name = v_name;
+        this.v_number = v_number + 1;
+    }
+}
+abstract class Renderer<T : object> implements Named, Reader<T> {
+    T e_item;
+    protected string v_label;
+    constructor(string v_label, int64 v_number) {
+        this.e_item = new T(v_label, v_number);
+        this.v_label = `base:${v_label}`;
+    }
+    abstract string render(string v_suffix);
+    abstract int64 read(T w_item);
+    string name() { return this?.e_item?.v_name ?? "expired"; }
+    string describe() { return this?.render("view") ?? "expired"; }
+    U value<U : value>(U v_value) { return v_value; }
+}
+abstract class Middle<T : object> extends Renderer<T> {
+    constructor(string v_label, int64 v_number) { super(v_label, v_number); }
+}
+class NoteRenderer extends Middle<Note> {
+    constructor(string v_label, int64 v_number) { super(v_label, v_number); }
+    override string render(string v_suffix) { return `note:${this?.v_label}:${v_suffix}`; }
+    override int64 read(Note w_item) { return w_item?.v_number ?? -1; }
+}
+class GenericRenderer<T : object> extends Middle<T> {
+    constructor(string v_label, int64 v_number) { super(v_label, v_number); }
+    override string render(string v_suffix) { return `generic:${this?.v_label}:${v_suffix}`; }
+    override int64 read(T w_item) { return w_item?.v_number ?? -1; }
+}
+class Observer<T : object> {
+    T w_item;
+    constructor(T w_item) { this.w_item = w_item; }
+    bool alive() { return this?.w_item != null; }
+}
+string late<U : object>(U w_unused) {
+    GenericRenderer<U> s_renderer = new GenericRenderer<U>("late", 8);
+    Renderer<U> w_view = s_renderer;
+    return w_view?.describe() ?? "expired";
+}
+void main() {
+    Renderer<Note> w_view;
+    Reader<Note> w_reader;
+    Note w_item;
+    {
+        NoteRenderer s_renderer = new NoteRenderer("tea", 3);
+        w_view = s_renderer;
+        w_reader = s_renderer;
+        w_item = s_renderer.e_item;
+        Named w_named = s_renderer;
+        Observer<Renderer<Note>> s_observer = new Observer<Renderer<Note>>(s_renderer);
+        print(w_named?.name());
+        print(s_observer.alive());
+        print(w_view?.describe());
+        print(w_reader?.read(w_item));
+        print(w_view?.value(`value:${4}`));
+        GenericRenderer<Note> s_generic = new GenericRenderer<Note>("coffee", 5);
+        w_view = s_generic;
+        print(w_view?.describe());
+    }
+    print(w_view == null && w_reader == null && w_item == null);
+    Other w_other;
+    print(late(w_other));
+}

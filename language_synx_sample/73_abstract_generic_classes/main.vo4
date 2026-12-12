@@ -1,0 +1,29 @@
+class Product {
+    string v_name;
+    constructor(string v_name) { this.v_name = v_name; }
+}
+
+abstract class Report<T : object> {
+    T e_product;
+    constructor(string v_name) { this.e_product = new T(v_name); }
+    abstract string line();
+}
+
+class StockReport extends Report<Product> {
+    constructor(string v_name) { super(v_name); }
+    override string line() { return `${this?.e_product?.v_name}: in stock`; }
+}
+
+class ReorderReport<T : object> extends Report<T> {
+    constructor(string v_name) { super(v_name); }
+    override string line() { return `${this?.e_product?.v_name}: reorder`; }
+}
+
+void main() {
+    StockReport s_stock = new StockReport("tea");
+    ReorderReport<Product> s_reorder = new ReorderReport<Product>("coffee");
+    Report<Product> w_report = s_stock;
+    print(w_report?.line());
+    w_report = s_reorder;
+    print(w_report?.line());
+}

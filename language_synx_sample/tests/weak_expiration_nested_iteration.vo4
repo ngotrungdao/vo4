@@ -1,0 +1,46 @@
+class Item { int64 v_number; }
+class Holder { Item e_first; Item e_second; Item e_third; }
+
+void main() {
+    Holder s_holder = new Holder();
+    s_holder.e_first = new Item();
+    s_holder.e_second = new Item();
+    s_holder.e_third = new Item();
+    s_holder.e_first?.v_number = 1;
+    s_holder.e_second?.v_number = 2;
+    s_holder.e_third?.v_number = 3;
+    List<weak Item> s_items = new List<weak Item>();
+    Map<string, weak Item> s_map = new Map<string, weak Item>();
+    s_items.add(s_holder.e_first);
+    s_items.add(s_holder.e_second);
+    s_items.add(s_holder.e_third);
+    s_map.insert("first", s_holder.e_first);
+    s_map.insert("second", s_holder.e_second);
+    s_map.insert("third", s_holder.e_third);
+
+    int64 v_outer = 0;
+    int64 v_inner = 0;
+    for (Item w_outer in s_items) {
+        int64 v_number = w_outer?.v_number ?? 0;
+        v_outer = v_outer + v_number;
+        if (v_number == 1) {
+            for (Item w_inner in s_items) {
+                v_inner = v_inner + (w_inner?.v_number ?? 0);
+                if (w_inner?.v_number == 1) { s_holder.e_first = null; }
+            }
+            print(w_outer == null);
+        }
+    }
+    print(v_outer == 6 && v_inner == 6 && s_items.count() == 2 && s_map.count() == 2);
+    int64 v_total = 0;
+    for (string v_key, Item w_value in s_map) {
+        v_total = v_total + (w_value?.v_number ?? 0);
+        if (v_key == "second") { s_holder.e_second = null; }
+    }
+    print(v_total == 5 && s_items.count() == 1 && s_map.count() == 1);
+    print(s_items[0]?.v_number == 3 && s_map.containsKey("third"));
+    s_items[0] = null;
+    s_map["third"] = null;
+    s_map["missing:" + "key"] = null;
+    print(s_items.isEmpty() && s_map.isEmpty());
+}

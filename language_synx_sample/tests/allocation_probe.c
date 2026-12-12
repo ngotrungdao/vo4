@@ -141,7 +141,34 @@ static void check_cleanup(void) {
 #define free probe_free
 #ifndef ALLOCATION_PROBE_SELF_TEST
 #ifdef COMPILER_PROBE
+#ifdef GENERIC_CONTRACT_PROBE
+#define emit_program probe_emit_program
+#endif
 #include "compiler.c"
+#ifdef GENERIC_CONTRACT_PROBE
+#undef emit_program
+void emit_program(FILE *destination, FILE *declarations, FILE *symbols);
+
+void probe_emit_program(FILE *destination, FILE *declarations, FILE *symbols) {
+    Token name = {NAME, "ContractProbe", 1, NULL};
+    Class *owner = find_class(name);
+    if (!owner)
+        fail("missing generic contract probe class");
+    Function *child = find_method(owner, "child"), *parent = find_method(owner, "parent");
+    Function *integer = find_method(owner, "integer"), *numeric = find_method(owner, "numeric");
+    Function *dependent = find_method(owner, "dependent"), *wider = find_method(owner, "wider");
+    Function *reader = find_method(owner, "reader"), *object = find_method(owner, "object");
+    if (!generic_method_signature_matches(child, parent) ||
+        generic_method_constraints_relation(child, parent) != GENERIC_CONSTRAINTS_COMPATIBLE ||
+        generic_method_constraints_relation(integer, numeric) != GENERIC_CONSTRAINTS_COMPATIBLE ||
+        generic_method_constraints_relation(numeric, integer) != GENERIC_CONSTRAINTS_INCOMPATIBLE ||
+        generic_method_constraints_relation(object, child) != GENERIC_CONSTRAINTS_UNKNOWN ||
+        generic_method_constraints_relation(dependent, wider) != GENERIC_CONSTRAINTS_COMPATIBLE ||
+        generic_method_constraints_relation(dependent, reader) != GENERIC_CONSTRAINTS_COMPATIBLE)
+        fail("generic contract probe mismatch");
+    emit_program(destination, declarations, symbols);
+}
+#endif
 #else
 #define main sample_main
 #include "program.c"
@@ -206,6 +233,15 @@ static void check_collection_cleanup_checkpoint(size_t count, size_t size) {
 #ifdef MAP_PROBE
 #include "map_probe.h"
 #endif
+#ifdef WEAK_SET_PROBE
+#include "weak_set_probe.h"
+#endif
+#ifdef WEAK_KEY_MAP_PROBE
+#include "weak_key_map_probe.h"
+#endif
+#ifdef DUAL_WEAK_PROBE
+#include "dual_weak_probe.h"
+#endif
 #ifdef COMPILER_PROBE
 #include "compiler_cleanup_probe.h"
 #endif
@@ -229,6 +265,12 @@ int main(int argc, char **argv) {
     return probe_embedded_list();
 #elif defined(MAP_PROBE)
     return probe_value_map();
+#elif defined(WEAK_SET_PROBE)
+    return probe_weak_set();
+#elif defined(WEAK_KEY_MAP_PROBE)
+    return probe_weak_key_map();
+#elif defined(DUAL_WEAK_PROBE)
+    return probe_dual_weak_map();
 #elif defined(COMPILER_PROBE)
     return probe_compiler(argc, argv);
 #elif defined(MANAGED_STRUCT_PROBE)

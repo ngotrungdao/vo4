@@ -1,0 +1,5 @@
+T identity<T : numeric>(T v_value) { return v_value; }
+void main() {
+    int64? v_value = 1;
+    print(identity(v_value));
+}

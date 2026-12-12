@@ -1,0 +1,2 @@
+T identity<T : integer>(T v_value) { return v_value; }
+void main() { print(identity<bool>(true)); }

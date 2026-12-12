@@ -31,13 +31,12 @@ void main() {
         s_notes.add(s_survivor);
         s_notes.add(s_target);
         s_notes.add(s_survivor);
-        s_notes.insertAt(1, null);
         s_notes.insertAt(0, s_survivor);
-        print(s_notes.count() == 6 && (s_notes[1]?.v_id ?? 0) == 5 && (s_notes[4]?.v_id ?? 0) == 5);
+        print(s_notes.count() == 5 && (s_notes[1]?.v_id ?? 0) == 5 && (s_notes[3]?.v_id ?? 0) == 5);
     }
-    print(s_notes.count() == 6 && s_notes[1] == null && s_notes[2] == null && s_notes[4] == null);
-    print((s_notes[0]?.v_id ?? 0) == 9 && (s_notes[3]?.v_id ?? 0) == 9 && (s_notes[5]?.v_id ?? 0) == 9);
-    print(s_notes.removeExpired() == 3 && s_notes.count() == 3);
+    print(s_notes.count() == 3);
+    print((s_notes[0]?.v_id ?? 0) == 9 && (s_notes[1]?.v_id ?? 0) == 9 && (s_notes[2]?.v_id ?? 0) == 9);
+    print(s_notes.removeExpired() == 0 && s_notes.count() == 3);
 
     Box s_box = new Box();
     s_box.e_words = new List<string>();

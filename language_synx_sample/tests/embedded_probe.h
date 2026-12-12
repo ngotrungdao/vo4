@@ -29,13 +29,13 @@ static void probe_weak_list_cleanup(void) {
     VoEmbeddedList *other = vo_list_new_stored(&other_owner, sizeof(VoWeakEntry *), vo_weak_entry_drop);
     VoObject *target = vo_new_owner(&target_owner, &node_type);
     VoWeakControl *weak = NULL;
-    CHECK(vo_list_add_weak(list, &weak) == VO_EMBED_OK);
+    CHECK(vo_list_add_weak(list, &weak) == VO_EMBED_INVALID_WEAK);
     for (size_t i = 0; i < 6; ++i) {
         weak = vo_weak_from_owner(target);
         CHECK(vo_list_add_weak(list, &weak) == VO_EMBED_OK && !weak);
     }
     CHECK(vo_list_remove(list, 1) == VO_EMBED_OK);
-    CHECK(vo_list_remove_expired(list) == 1);
+    CHECK(vo_list_remove_expired(list) == 0);
     weak = vo_weak_from_owner(target);
     CHECK(vo_list_add_weak(other, &weak) == VO_EMBED_OK && !weak);
     weak = vo_weak_from_owner(target);
@@ -52,11 +52,8 @@ static void probe_weak_list_cleanup(void) {
     CHECK(live_count == 11);
     vo_release_owner();
     /* The two lists and their buffers are the only allocations left. */
-    CHECK(live_count == 4 && list->count == 5 && other->count == 1);
+    CHECK(live_count == 4 && list->count == 0 && other->count == 0);
     CHECK(list->version == version && other->version == other_version);
-    for (size_t i = 0; i < list->count; ++i)
-        CHECK(!vo_list_read_weak(list, i));
-    CHECK(!vo_list_read_weak(other, 0));
     vo_release_owner();
     vo_release_owner();
     CHECK(live_count == 0 && !vo_owners);
@@ -94,8 +91,8 @@ static void probe_weak_insertion_rollback(void) {
     VoWeakControl *first = vo_weak_copy(staged);
     CHECK(vo_list_add_weak(list, &first) == VO_EMBED_OK && !first);
     while (list->count < list->capacity) {
-        VoWeakControl *empty = NULL;
-        CHECK(vo_list_add_weak(list, &empty) == VO_EMBED_OK);
+        VoWeakControl *entry = vo_weak_copy(staged);
+        CHECK(vo_list_add_weak(list, &entry) == VO_EMBED_OK && !entry);
     }
 
     const size_t before = live_count, count = list->count, capacity = list->capacity;
@@ -104,18 +101,17 @@ static void probe_weak_insertion_rollback(void) {
     for (unsigned stage = 1; stage <= 2; ++stage) {
         fail_at = attempts + stage;
         CHECK(vo_list_insert_weak(list, 0, &staged) == VO_EMBED_NO_MEMORY);
-        CHECK(staged && live_count == before && staged->weak_count == 2);
+        CHECK(staged && live_count == before && staged->weak_count == count + 1);
         CHECK(list->count == count && list->capacity == capacity);
         CHECK(list->version == version && list->storage == storage);
-        CHECK(vo_list_read_weak(list, 0) == staged && !vo_list_read_weak(list, 1));
+        CHECK(vo_list_read_weak(list, 0) == staged && vo_list_read_weak(list, 1) == staged);
     }
     fail_at = 0;
     CHECK(vo_list_insert_weak(list, 0, &staged) == VO_EMBED_OK && !staged);
     CHECK(vo_list_read_weak(list, 0) == target->weak_block);
     CHECK(vo_list_read_weak(list, 1) == target->weak_block);
     vo_release_owner();
-    CHECK(live_count == 2 && list->count == count + 1);
-    CHECK(!vo_list_read_weak(list, 0) && !vo_list_read_weak(list, 1));
+    CHECK(live_count == 2 && list->count == 0);
     vo_release_owner();
     CHECK(live_count == 0 && !vo_owners);
 }
@@ -196,8 +192,8 @@ static void probe_list_reserve(void) {
     CHECK(vo_list_identity_index(list, NULL, 1) == -1);
     CHECK(attempts == search_attempts && target->weak_block->weak_count == 1);
     vo_release_owner();
-    CHECK(!vo_list_read_weak(list, 0) && live_count == 2);
-    CHECK(vo_list_identity_index(list, NULL, 1) == 0);
+    CHECK(list->count == 0 && live_count == 2);
+    CHECK(vo_list_identity_index(list, NULL, 1) == -1);
     vo_release_owner();
 
     list = vo_list_new_owner(&list_owner, &node_type);
@@ -247,7 +243,7 @@ static void probe_bulk_removal(void) {
     CHECK(vo_weak_target(vo_list_read_weak(list, 0)) == second);
     CHECK(vo_weak_target(vo_list_read_weak(list, 1)) == second);
     vo_release_owner();
-    CHECK(!vo_list_read_weak(list, 0) && !vo_list_read_weak(list, 1));
+    CHECK(list->count == 0);
     CHECK(live_count == 3);
     vo_release_owner();
     vo_release_owner();

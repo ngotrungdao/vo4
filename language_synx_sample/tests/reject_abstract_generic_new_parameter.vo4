@@ -1,0 +1,7 @@
+class Note {}
+abstract class Base<T : object> {}
+class Wrapper<T : object> {
+    T e_item;
+    constructor() { this.e_item = new T(); }
+}
+void main() { Wrapper<Base<Note>> s_item = new Wrapper<Base<Note>>(); }

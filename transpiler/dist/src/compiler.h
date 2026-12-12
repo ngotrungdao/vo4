@@ -14,6 +14,8 @@ typedef int (*Vo4LoadScopedModule)(void *context, const void *package, const cha
                                    const Vo4Source **sources, size_t *count);
 typedef int (*Vo4ValidateNative)(void *context, FILE *generated, FILE *declarations, FILE *symbols);
 
+enum { VO4_DISABLE_WEAK_SETS = 1u, VO4_DISABLE_WEAK_MAP_KEYS = 2u };
+
 int vo4_generate(const char *path, const char *source, FILE *output, int require_main);
 int vo4_generate_sources(const Vo4Source *sources, size_t count, FILE *output, int require_main);
 int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *output, int require_main,
@@ -22,6 +24,11 @@ int vo4_generate_native_project(const Vo4Source *sources, size_t count, FILE *ou
                                 Vo4LoadModule load_module, void *context,
                                 FILE *declarations, FILE *symbols,
                                 Vo4ValidateNative validate, void *validation_context);
+int vo4_generate_native_project_with_options(const Vo4Source *sources, size_t count, FILE *output, int require_main,
+                                             Vo4LoadModule load_module, void *context,
+                                             FILE *declarations, FILE *symbols,
+                                             Vo4ValidateNative validate, void *validation_context,
+                                             unsigned disabled_features);
 int vo4_generate_scoped_project(const Vo4Source *sources, size_t count, FILE *output, int require_main,
                                 const void *entry_package, Vo4ResolvePackage resolve_package,
                                 Vo4LoadScopedModule load_module, void *context);
@@ -30,6 +37,12 @@ int vo4_generate_scoped_native_project(const Vo4Source *sources, size_t count, F
                                        Vo4LoadScopedModule load_module, void *context,
                                        FILE *declarations, FILE *symbols,
                                        Vo4ValidateNative validate, void *validation_context);
+int vo4_generate_scoped_native_project_with_options(const Vo4Source *sources, size_t count, FILE *output, int require_main,
+                                                    const void *entry_package, Vo4ResolvePackage resolve_package,
+                                                    Vo4LoadScopedModule load_module, void *context,
+                                                    FILE *declarations, FILE *symbols,
+                                                    Vo4ValidateNative validate, void *validation_context,
+                                                    unsigned disabled_features);
 int vo4_valid_module_name(const char *name);
 
 #endif

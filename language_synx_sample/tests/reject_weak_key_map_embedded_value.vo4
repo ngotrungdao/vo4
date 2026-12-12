@@ -1,0 +1,2 @@
+class Item {}
+void main() { Map<weak Item, embed Item> s_map = new Map<weak Item, embed Item>(); }

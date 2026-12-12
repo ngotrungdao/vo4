@@ -13,14 +13,13 @@ void main() {
         Item s_target = new Item();
         s_target.v_number = 4;
         s_items.add(s_target);
-        s_items.add(null);
         s_items.add(s_target);
         s_items.add(s_survivor);
         s_items.add(s_survivor);
         w_saved = s_items[0];
-        print(s_items[2]?.v_number ?? 0);
+        print(s_items[1]?.v_number ?? 0);
     }
-    print(w_saved == null && s_items[0] == null && s_items[2] == null);
+    print(w_saved == null && s_items.count() == 2);
     for (Item w_item in s_items) {
         if (w_item == null) { continue; }
         print(w_item?.v_number);

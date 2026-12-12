@@ -1,0 +1,3 @@
+struct Record { int64 v_value; }
+bool accept<T : Record>(T w_item) { return w_item == null; }
+void main() {}

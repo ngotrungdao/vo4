@@ -1,0 +1,2 @@
+bool accept<T : object & value>(T w_item) { return w_item == null; }
+void main() {}

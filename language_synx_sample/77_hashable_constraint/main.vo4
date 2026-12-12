@@ -1,0 +1,10 @@
+bool contains_key<T : hashable>(T v_key) {
+    Set<T> s_keys = new Set<T>();
+    s_keys.add(v_key);
+    return s_keys.contains(v_key);
+}
+
+void main() {
+    print(contains_key("tea"));
+    print(contains_key(42));
+}

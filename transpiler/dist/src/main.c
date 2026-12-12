@@ -313,6 +313,7 @@ static int build_native_package(const wchar_t *c_path, const wchar_t *exe_path,
 
 static int compile_file(int argc, wchar_t **argv) {
     int emit_only = 0;
+    unsigned disabled_features = 0;
     int status = 1;
     int source_count = 0, header_count = 0, library_count = 0;
     wchar_t *c_path = NULL, *exe_path = NULL;
@@ -334,6 +335,10 @@ static int compile_file(int argc, wchar_t **argv) {
     for (int i = 1; i < argc; i++) {
         if (!wcscmp(argv[i], L"--emit-c") && !emit_only) {
             emit_only = 1;
+        } else if (!wcscmp(argv[i], L"--no-weak-sets") && !(disabled_features & VO4_DISABLE_WEAK_SETS)) {
+            disabled_features |= VO4_DISABLE_WEAK_SETS;
+        } else if (!wcscmp(argv[i], L"--no-weak-map-keys") && !(disabled_features & VO4_DISABLE_WEAK_MAP_KEYS)) {
+            disabled_features |= VO4_DISABLE_WEAK_MAP_KEYS;
         } else if (!wcscmp(argv[i], L"--c-header") && i + 1 < argc && argv[i + 1][0] != L'-') {
             headers[header_count++] = argv[++i];
         } else if (!wcscmp(argv[i], L"--native-lib") && i + 1 < argc && argv[i + 1][0] != L'-') {
@@ -395,9 +400,9 @@ static int compile_file(int argc, wchar_t **argv) {
     } else {
         NativeValidation native = {temp_path, headers, (size_t)header_count,
                                    libraries, (size_t)library_count, emit_only, NULL};
-        if (vo4_generate_native_project(sources, (size_t)source_count, generated, !emit_only,
+        if (vo4_generate_native_project_with_options(sources, (size_t)source_count, generated, !emit_only,
                                         load_project_module, &project, declarations, symbols,
-                                        validate_native_output, &native)) {
+                                        validate_native_output, &native, disabled_features)) {
             if (!save_c(generated, destination))
                 fputs("could not save the generated C file\n", stderr);
             else if (emit_only || build_executable_with_native(destination, exe_path, native.snapshots))
@@ -435,8 +440,8 @@ cleanup:
     free(libraries);
     return status;
 usage:
-    fputs("usage: vo4c [--c-header header.h ...] [--native-lib library ...] source.vo4 [more.vo4 ...]\n"
-          "       vo4c --emit-c [--c-header header.h ...] [--native-lib library ...] source.vo4 [more.vo4 ...] [output.c]\n", stderr);
+    fputs("usage: vo4c [--no-weak-sets] [--no-weak-map-keys] [--c-header header.h ...] [--native-lib library ...] source.vo4 [more.vo4 ...]\n"
+          "       vo4c --emit-c [--no-weak-sets] [--no-weak-map-keys] [--c-header header.h ...] [--native-lib library ...] source.vo4 [more.vo4 ...] [output.c]\n", stderr);
     status = 2;
     goto cleanup;
 }
@@ -449,23 +454,28 @@ int main(void) {
     if (argc > 1 && (!wcscmp(argv[1], L"build") || !wcscmp(argv[1], L"update"))) {
         int update = !wcscmp(argv[1], L"update");
         int locked = 0, offline = 0, valid = 1;
+        unsigned disabled_features = 0;
         const wchar_t *target = NULL;
         for (int i = 2; i < argc; i++) {
             if (!update && !wcscmp(argv[i], L"--locked") && !locked)
                 locked = 1;
             else if (!update && !wcscmp(argv[i], L"--offline") && !offline)
                 offline = 1;
+            else if (!update && !wcscmp(argv[i], L"--no-weak-sets") && !(disabled_features & VO4_DISABLE_WEAK_SETS))
+                disabled_features |= VO4_DISABLE_WEAK_SETS;
+            else if (!update && !wcscmp(argv[i], L"--no-weak-map-keys") && !(disabled_features & VO4_DISABLE_WEAK_MAP_KEYS))
+                disabled_features |= VO4_DISABLE_WEAK_MAP_KEYS;
             else if (update && !target && argv[i][0] != L'-')
                 target = argv[i];
             else
                 valid = 0;
         }
         if (!valid) {
-            fputs("usage: vo4c build [--locked] [--offline]\n"
+            fputs("usage: vo4c build [--locked] [--offline] [--no-weak-sets] [--no-weak-map-keys]\n"
                   "       vo4c update [dependency.path]\n", stderr);
             status = 2;
         } else {
-            status = vo4_build_package(build_native_package, locked, offline, update, target);
+            status = vo4_build_package(build_native_package, locked, offline, update, target, disabled_features);
         }
     } else {
         status = compile_file(argc, argv);

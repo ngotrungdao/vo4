@@ -95,14 +95,9 @@ static void probe_weak_map_expiration(void) {
     CHECK(map->count == 5 && map->capacity == 16 && target->weak_block->weak_count == 6);
     before = live_count;
     vo_release_owner();
-    /* One object, one control block, and all six collection registrations are gone. */
-    CHECK(live_count == before - 8 && map->count == 5 && list->count == 1);
-    CHECK(!vo_list_read_weak(list, 0));
-    for (size_t i = 0; i < map->count; ++i) {
-        ProbeWeakMapEntry *entry = (ProbeWeakMapEntry *)vo_map_ordered(map)[i];
-        CHECK(!entry->value && vo_map_at(map, &entry->key) == &entry->header);
-    }
-    CHECK(vo_map_remove_expired(map, offset) == 5 && !map->count && live_count == 4);
+    /* Target, control block, registrations, map entries, and their keys are gone. */
+    CHECK(live_count == before - 18 && map->count == 0 && list->count == 0);
+    CHECK(vo_map_remove_expired(map, offset) == 0 && live_count == 4);
     vo_release_owner();
     vo_release_owner();
     CHECK(live_count == 0 && !vo_owners);

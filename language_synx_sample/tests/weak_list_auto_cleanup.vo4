@@ -18,16 +18,15 @@ void main() {
     for (Item w_item in s_items) {
         if (v_index == 0) {
             s_holder.e_target = null;
-            print(w_item == null && w_copy == null && s_other[0] == null);
+            print(w_item == null && w_copy == null && s_other.isEmpty());
         } else {
             print(w_item?.v_value ?? -1);
         }
         v_index = v_index + 1;
     }
     print(v_index);
-    s_items.add(w_copy);
-    print(s_items[2]?.v_value ?? -1);
-    print(s_items[3] == null);
+    print(s_items[0]?.v_value ?? -1);
+    print(s_items.count());
     print(s_items.removeExpired());
     print(s_items[0]?.v_value ?? -1);
     print(s_other.removeExpired());

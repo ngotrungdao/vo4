@@ -1,0 +1,3 @@
+interface Reader<T : value> { T read(); }
+class Bad implements Reader<int64>, Reader<int64> { int64 read() { return 1; } }
+void main() {}

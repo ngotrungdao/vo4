@@ -102,7 +102,14 @@ try {
         '67_filesystem_cleanup\demo\main.vo4',
         '68_nested_patterns\main.vo4',
         '69_generic_methods\main.vo4',
-        '70_generic_type_methods\main.vo4'
+        '70_generic_type_methods\main.vo4',
+        '71_generic_interfaces\main.vo4',
+        '72_generic_inheritance\main.vo4',
+        '73_abstract_generic_classes\main.vo4',
+        '74_generic_constraints\main.vo4',
+        '75_generic_named_constraints\main.vo4',
+        '76_multiple_constraints\main.vo4',
+        '77_hashable_constraint\main.vo4'
     )
     foreach ($file in $files) { Copy-Sample $file }
 
@@ -114,6 +121,13 @@ try {
     Test-SourceExample '68_nested_patterns' "order-42`nHanoi" @() $null $false @() $true
     Test-SourceExample '69_generic_methods' "Item: tea`nQuantity: 3`nPaid: true" @() $null $false @() $true
     Test-SourceExample '70_generic_type_methods' "tea: 3`nProduct 42, quantity 3" @() $null $false @() $true
+    Test-SourceExample '71_generic_interfaces' "3 units`n3 boxes`nProduct: tea" @() $null $false @() $true
+    Test-SourceExample '72_generic_inheritance' "Store: tea`nShelf: coffee" @() $null $false @() $true
+    Test-SourceExample '73_abstract_generic_classes' "tea: in stock`ncoffee: reorder" @() $null $false @() $true
+    Test-SourceExample '74_generic_constraints' "8`n14`n4" @() $null $false @() $true
+    Test-SourceExample '75_generic_named_constraints' "tea`nProduct: tea" @() $null $false @() $true
+    Test-SourceExample '76_multiple_constraints' '42: tea' @() $null $false @() $true
+    Test-SourceExample '77_hashable_constraint' "true`ntrue" @() $null $false @() $true
     Test-SourceExample '59_inventory_report' "Stock:`ntea`n3`ncoffee`n5`nReorder:`ntea`nRejected delivery:`n-1" @() $null $false @() $true
     Test-SourceExample '60_order_invoice' "tea`n500`ncoffee`n375`nSubtotal in cents:`n875`nTotal in cents:`n1000`nInvalid order line:`ninvalid" @() $null $false @() $true
 
@@ -198,7 +212,7 @@ try {
     Push-Location $app
     try { Require-Command $Compiler @('build') } finally { Pop-Location }
     Require-Output (Join-Path $app 'build\nativeapp.exe') '42'
-    Write-Output 'PASS examples 49-70'
+    Write-Output 'PASS examples 49-77'
 } finally {
     Remove-Item -LiteralPath $dir -Recurse -Force
 }

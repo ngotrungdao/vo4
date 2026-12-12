@@ -1,0 +1,3 @@
+class Note {}
+class Child<T : object> extends T {}
+void main() { Child<Note> s_child = new Child<Note>(); }

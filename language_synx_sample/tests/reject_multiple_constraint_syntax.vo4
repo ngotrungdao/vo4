@@ -1,0 +1,3 @@
+interface Reader { int64 read(); }
+bool accept<T : Reader &>(T w_item) { return w_item == null; }
+void main() {}

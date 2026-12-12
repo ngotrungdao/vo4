@@ -1,0 +1,334 @@
+#include "compiler_internal.h"
+#include <stdio.h>
+#include <string.h>
+
+static int check(int condition, const char *description) {
+    if (!condition)
+        fprintf(stderr, "generic pattern: %s\n", description);
+    return condition;
+}
+
+int main(void) {
+    const char *source =
+        "module app; import other; "
+        "class Node {} class weak {} interface Mark<T : value> {} "
+        "interface Readable {} class Parent {} class Child extends Parent implements Readable {} "
+        "interface GenericReader<X : object> {} "
+        "class GenericParent<X : object> {} "
+        "class GenericChild<X : object> extends GenericParent<X> implements GenericReader<X> {} "
+        "class GenericGrandchild<X : object> extends GenericChild<X> {} "
+        "class Owner<X : object> { "
+        "Pair<U, V> apply<U : value, V : value>("
+        "Pair<U, V> v_pair, List<U> w_list, Map<U, V> w_map, "
+        "X w_owner, U? v_optional, {V v_named}) { return v_pair; } "
+        "Pair<Pair<U, V>, V> nested<U : value, V : value>("
+        "Pair<Pair<V, U>, V> v_pair) { return v_pair; } "
+        "void bound<T : GenericReader<X>>() {} "
+        "int64 inspect<U : object>(List<weak Node> w_list, "
+        "Map<int64, embed Node> w_map, other.Item w_item, U w_object) { return 0; } "
+        "} "
+        "class Compare<X : object> { "
+        "Pair<A, B> apply<A : value, B : value>("
+        "Pair<A, B> v_pair, List<A> w_list, Map<A, B> w_map, "
+        "Node w_owner, A? v_optional, {B v_named}) { return v_pair; } "
+        "Pair<A, B> swapped<A : value, B : value>("
+        "Pair<B, A> v_pair, List<A> w_list, Map<A, B> w_map, "
+        "Node w_owner, A? v_optional, {B v_named}) { return v_pair; } "
+        "Pair<A, B> nonnullable<A : value, B : value>("
+        "Pair<A, B> v_pair, List<A> w_list, Map<A, B> w_map, "
+        "Node w_owner, A v_optional, {B v_named}) { return v_pair; } "
+        "Pair<A, B> renamed<A : value, B : value>("
+        "Pair<A, B> v_pair, List<A> w_list, Map<A, B> w_map, "
+        "Node w_owner, A? v_optional, {B v_other}) { return v_pair; } "
+        "Pair<B, A> result<A : value, B : value>("
+        "Pair<A, B> v_pair, List<A> w_list, Map<A, B> w_map, "
+        "Node w_owner, A? v_optional, {B v_named}) { return v_pair; } "
+        "void bound<U : GenericReader<Node>>() {} "
+        "int64 objectList<U : object>(List<embed Node> w_list, "
+        "Map<int64, embed Node> w_map, other.Item w_item, U w_object) { return 0; } "
+        "} "
+        "struct Holder<X : unmanaged> { "
+        "X v_field; X value<T : value>(X v_input, T v_other) { return v_input; } "
+        "} "
+        "struct Inner<X : unmanaged> { X v_value; } "
+        "struct NestedHolder<X : unmanaged> { "
+        "X v_field; X value<T : value>(X v_input, T v_other) { return v_input; } "
+        "} "
+        "class GenericObject<X : object> { "
+        "void use<T : value>(X w_input, T v_other) {} } "
+        "class ObjectRef { void use<T : value>(GenericParent<Node> w_input, T v_other) {} } "
+        "class ValueRef { "
+        "Inner<int64> value<T : value>(Inner<int64> v_input, T v_other) { return v_input; } } "
+        "class Concrete { int64 value<T : value>(int64 v_input, T v_other) { return v_input; } } "
+        "class Bounds { "
+        "void integer<T : integer>() {} void numeric<T : numeric>() {} "
+        "void unmanaged<T : unmanaged>() {} void hashable<T : hashable>() {} "
+        "void value<T : value>() {} void object<T : object>() {} "
+        "void numericHash<T : numeric & hashable>() {} "
+        "void list<T : value>(List<T> w_list) {} "
+        "void node<T : value>(Node w_item) {} "
+        "void named<T : Node>() {} void renamed<U : Node>() {} "
+        "void child<T : Child>() {} void parent<T : Parent>() {} void reader<T : Readable>() {} "
+        "void grandchild<T : GenericGrandchild<U>, U : object>() {} "
+        "void genericParent<A : GenericParent<B>, B : object>() {} "
+        "void genericReader<A : GenericReader<B>, B : object>() {} "
+        "void genericDifferent<A : GenericParent<Node>, B : object>() {} "
+        "void dependent<T : Mark<U>, U : value>() {} "
+        "void dependentRenamed<A : Mark<B>, B : value>() {} "
+        "void dependentDifferent<A : Mark<int64>, B : value>() {} "
+        "} "
+        "T? optional<T : value>(T? v_item) { return v_item; } "
+        "T named<T : value>(weak w_item, T v_item) { return v_item; } "
+        "void main() { Owner<Node> s_owner = new Owner<Node>(); "
+        "Compare<Node> s_compare = new Compare<Node>(); Holder<int64> v_holder; "
+        "NestedHolder<Inner<int64>> v_nested; "
+        "GenericObject<GenericParent<Node>> s_nested = new GenericObject<GenericParent<Node>>(); }";
+    SourceUnit unit = {0};
+    Parser parser = {0};
+    unit.path = "generic-pattern.vo4";
+    parser.path = unit.path;
+    parser.unit = &unit;
+    parser.rest = source;
+    parser.line = 1;
+    reset_generics();
+    parse_program(&parser);
+    entry_module = unit.module;
+    SourceUnit other_unit = {0};
+    Parser other_parser = {0};
+    other_unit.path = "generic-pattern-other.vo4";
+    other_parser.path = other_unit.path;
+    other_parser.unit = &other_unit;
+    other_parser.rest = "module lib; import app; class Node {} class Check { "
+                        "void list<U : value>(List<U> w_list) {} "
+                        "void node<U : value>(Node w_item) {} "
+                        "void imported<U : value>(app.Node w_item) {} }";
+    other_parser.line = 1;
+    parse_program(&other_parser);
+    specialize_functions();
+
+    Class *owner = NULL, *compare = NULL, *concrete = NULL, *bounds = NULL, *cross_module = NULL;
+    Class *parent = NULL, *child = NULL, *readable = NULL;
+    Class *generic_object = NULL, *object_ref = NULL, *value_ref = NULL;
+    for (Class *candidate = classes; candidate; candidate = candidate->next)
+        if (candidate->generic_instance && !strncmp(candidate->name.text, "Owner#", 6))
+            owner = candidate;
+        else if (candidate->generic_instance && !strncmp(candidate->name.text, "Compare#", 8))
+            compare = candidate;
+        else if (!strcmp(candidate->name.text, "Concrete"))
+            concrete = candidate;
+        else if (!strcmp(candidate->name.text, "Bounds"))
+            bounds = candidate;
+        else if (!strcmp(candidate->name.text, "Check"))
+            cross_module = candidate;
+        else if (!strcmp(candidate->name.text, "Parent"))
+            parent = candidate;
+        else if (!strcmp(candidate->name.text, "Child"))
+            child = candidate;
+        else if (!strcmp(candidate->name.text, "Readable"))
+            readable = candidate;
+        else if (candidate->generic_instance && !strncmp(candidate->name.text, "GenericObject#", 14))
+            generic_object = candidate;
+        else if (!strcmp(candidate->name.text, "ObjectRef"))
+            object_ref = candidate;
+        else if (!strcmp(candidate->name.text, "ValueRef"))
+            value_ref = candidate;
+    if (!check(owner && compare && concrete && bounds && cross_module &&
+               parent && child && readable && child->interfaces &&
+               generic_object && object_ref && value_ref,
+               "missing class or specialization"))
+        return 1;
+    child->base = parent;
+    child->interfaces->type = readable;
+    child->ordered = parent->ordered = readable->ordered = 1;
+    GenericSignature *signature = generic_method_signature(find_method(owner, "apply"));
+    if (!check(signature != NULL, "missing method signature"))
+        return 1;
+    TypePattern *result = signature->result_pattern;
+    if (!check(result && !strcmp(result->name.text, "Pair") &&
+               result->arguments && result->arguments->parameter == 1 &&
+               result->arguments->next && result->arguments->next->parameter == 2 &&
+               !result->arguments->next->next, "result type arguments"))
+        return 1;
+    Binding *parameter = signature->function.parameters;
+    TypePattern *pattern = parameter->type_pattern;
+    if (!check(pattern && pattern->arguments && pattern->arguments->parameter == 1 &&
+               pattern->arguments->next && pattern->arguments->next->parameter == 2,
+               "generic struct parameter"))
+        return 1;
+    parameter = parameter->next;
+    pattern = parameter->type_pattern;
+    if (!check(pattern && !strcmp(pattern->name.text, "List") && pattern->arguments &&
+               pattern->arguments->parameter == 1, "list element parameter"))
+        return 1;
+    parameter = parameter->next;
+    pattern = parameter->type_pattern;
+    if (!check(pattern && !strcmp(pattern->name.text, "Map") && pattern->arguments &&
+               pattern->arguments->parameter == 1 && pattern->arguments->next &&
+               pattern->arguments->next->parameter == 2, "map argument positions"))
+        return 1;
+    parameter = parameter->next;
+    pattern = parameter->type_pattern;
+    if (!check(pattern && pattern->owner_argument && pattern->owner_argument->class_type &&
+               !strcmp(pattern->owner_argument->class_type->name.text, "Node"),
+               "enclosing type argument"))
+        return 1;
+    parameter = parameter->next;
+    pattern = parameter->type_pattern;
+    if (!check(pattern && pattern->parameter == 1 && pattern->nullable,
+               "nullable type parameter"))
+        return 1;
+    parameter = parameter->next;
+    pattern = parameter->type_pattern;
+    if (!check(pattern && pattern->parameter == 2 && parameter->named_parameter &&
+               !parameter->next, "named parameter"))
+        return 1;
+
+    signature = generic_method_signature(find_method(owner, "nested"));
+    if (!check(signature && signature->result_pattern &&
+               signature->result_pattern->arguments &&
+               signature->result_pattern->arguments->arguments &&
+               signature->result_pattern->arguments->arguments->parameter == 1 &&
+               signature->result_pattern->arguments->arguments->next &&
+               signature->result_pattern->arguments->arguments->next->parameter == 2,
+               "nested result parameter positions"))
+        return 1;
+    pattern = signature->function.parameters->type_pattern;
+    if (!check(pattern && pattern->arguments && pattern->arguments->arguments &&
+               pattern->arguments->arguments->parameter == 2 &&
+               pattern->arguments->arguments->next &&
+               pattern->arguments->arguments->next->parameter == 1,
+               "nested parameter positions"))
+        return 1;
+
+    signature = generic_method_signature(find_method(owner, "inspect"));
+    if (!check(signature != NULL, "missing object method signature"))
+        return 1;
+    parameter = signature->function.parameters;
+    pattern = parameter->type_pattern;
+    if (!check(pattern && pattern->arguments && pattern->arguments->ownership == WEAK &&
+               !strcmp(pattern->arguments->name.text, "Node"), "weak list element"))
+        return 1;
+    parameter = parameter->next;
+    pattern = parameter->type_pattern;
+    if (!check(pattern && pattern->arguments && pattern->arguments->next &&
+               pattern->arguments->next->ownership == EMBEDDED, "embedded map value"))
+        return 1;
+    parameter = parameter->next;
+    pattern = parameter->type_pattern;
+    if (!check(pattern && pattern->name.qualified == imported_module(&unit, "other") &&
+               !strcmp(pattern->name.text, "Item"), "qualified type identity"))
+        return 1;
+    parameter = parameter->next;
+    pattern = parameter->type_pattern;
+    if (!check(pattern && pattern->parameter == 1 && !parameter->next,
+               "object type parameter"))
+        return 1;
+    Token optional = {NAME, "optional", 1, unit.path, &unit};
+    signature = generic_signature(optional);
+    if (!check(signature && signature->result_pattern &&
+               signature->result_pattern->parameter == 1 &&
+               signature->result_pattern->nullable &&
+               signature->function.parameters->type_pattern->nullable,
+               "top-level generic signature"))
+        return 1;
+    Token named = {NAME, "named", 1, unit.path, &unit};
+    signature = generic_signature(named);
+    pattern = signature ? signature->function.parameters->type_pattern : NULL;
+    if (!check(pattern && !pattern->ownership && !strcmp(pattern->name.text, "weak"),
+               "ordinary type named weak"))
+        return 1;
+    Function *required = find_method(owner, "apply");
+    if (!check(generic_method_signature_matches(required, find_method(compare, "apply")),
+               "alpha-renamed signature and enclosing class argument"))
+        return 1;
+    if (!check(!generic_method_signature_matches(required, find_method(compare, "swapped")) &&
+               !generic_method_signature_matches(required, find_method(compare, "nonnullable")) &&
+               !generic_method_signature_matches(required, find_method(compare, "renamed")) &&
+               !generic_method_signature_matches(required, find_method(compare, "result")),
+               "incompatible nested, nullable, named, or result type"))
+        return 1;
+    if (!check(!generic_method_signature_matches(find_method(owner, "inspect"),
+                                                  find_method(compare, "objectList")),
+               "weak versus embedded collection element"))
+        return 1;
+    StructType *holder = NULL, *nested_holder = NULL;
+    for (StructType *candidate = structs; candidate; candidate = candidate->next)
+        if (!strncmp(candidate->name.text, "Holder#", 7))
+            holder = candidate;
+        else if (!strncmp(candidate->name.text, "NestedHolder#", 13))
+            nested_holder = candidate;
+    if (!check(holder && generic_method_signature_matches(holder->methods,
+                                                          find_method(concrete, "value")),
+               "enclosing value argument"))
+        return 1;
+    if (!check(nested_holder &&
+               generic_method_signature_matches(nested_holder->methods, find_method(value_ref, "value")) &&
+               generic_method_signature_matches(find_method(generic_object, "use"),
+                                                find_method(object_ref, "use")),
+               "enclosing specialized struct and class arguments"))
+        return 1;
+    if (!check(generic_method_signature_matches(find_method(bounds, "list"),
+                                                find_method(cross_module, "list")),
+               "cross-module collection type"))
+        return 1;
+    if (!check(!generic_method_signature_matches(find_method(bounds, "node"),
+                                                 find_method(cross_module, "node")) &&
+               generic_method_signature_matches(find_method(bounds, "node"),
+                                                find_method(cross_module, "imported")),
+               "cross-module named type identity"))
+        return 1;
+    Function *integer = find_method(bounds, "integer"), *numeric = find_method(bounds, "numeric");
+    Function *unmanaged = find_method(bounds, "unmanaged"), *hashable = find_method(bounds, "hashable");
+    Function *value = find_method(bounds, "value"), *object = find_method(bounds, "object");
+    Function *named_bound = find_method(bounds, "named");
+    if (!check(generic_method_constraints_relation(integer, numeric) == GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(integer, unmanaged) == GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(integer, hashable) == GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(hashable, value) == GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(numeric, unmanaged) == GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(find_method(bounds, "numericHash"), integer) ==
+                   GENERIC_CONSTRAINTS_COMPATIBLE,
+               "broader built-in constraints"))
+        return 1;
+    if (!check(generic_method_constraints_relation(numeric, integer) == GENERIC_CONSTRAINTS_INCOMPATIBLE &&
+               generic_method_constraints_relation(value, unmanaged) == GENERIC_CONSTRAINTS_INCOMPATIBLE &&
+               generic_method_constraints_relation(hashable, unmanaged) == GENERIC_CONSTRAINTS_INCOMPATIBLE &&
+               generic_method_constraints_relation(unmanaged, hashable) == GENERIC_CONSTRAINTS_INCOMPATIBLE &&
+               generic_method_constraints_relation(object, value) == GENERIC_CONSTRAINTS_INCOMPATIBLE,
+               "narrower or incompatible built-in constraints"))
+        return 1;
+    if (!check(generic_method_constraints_relation(named_bound, object) == GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(named_bound, find_method(bounds, "renamed")) ==
+                   GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(find_method(owner, "bound"),
+                                                   find_method(compare, "bound")) ==
+                   GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(find_method(bounds, "dependent"),
+                                                   find_method(bounds, "dependentRenamed")) ==
+                   GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(find_method(bounds, "dependent"),
+                                                   find_method(bounds, "dependentDifferent")) ==
+                   GENERIC_CONSTRAINTS_UNKNOWN &&
+               generic_method_constraints_relation(find_method(bounds, "child"),
+                                                   find_method(bounds, "parent")) ==
+                   GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(find_method(bounds, "child"),
+                                                   find_method(bounds, "reader")) ==
+                   GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(find_method(bounds, "parent"),
+                                                   find_method(bounds, "child")) ==
+                   GENERIC_CONSTRAINTS_UNKNOWN &&
+               generic_method_constraints_relation(find_method(bounds, "grandchild"),
+                                                   find_method(bounds, "genericParent")) ==
+                   GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(find_method(bounds, "grandchild"),
+                                                   find_method(bounds, "genericReader")) ==
+                   GENERIC_CONSTRAINTS_COMPATIBLE &&
+               generic_method_constraints_relation(find_method(bounds, "grandchild"),
+                                                   find_method(bounds, "genericDifferent")) ==
+                   GENERIC_CONSTRAINTS_UNKNOWN &&
+               generic_method_constraints_relation(object, named_bound) == GENERIC_CONSTRAINTS_UNKNOWN,
+               "named and dependent bounds"))
+        return 1;
+    return 0;
+}

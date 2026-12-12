@@ -1,0 +1,8 @@
+class Note {}
+abstract class Base<T : object> { abstract int64 read(); }
+class Child<T : object> extends Base<T> { override int64 read() { return 7; } }
+void main() {
+    Child<Note> s_child = new Child<Note>();
+    Base<Note> w_base = s_child;
+    print(w_base?.read());
+}

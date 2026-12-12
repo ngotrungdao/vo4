@@ -1,0 +1,14 @@
+module generic_named_bound_app;
+import generic_named_bound_lib as lib;
+string read<T : lib.Reader>(T w_item) { return w_item?.read() ?? "expired"; }
+class Holder<T : lib.Base> {
+    T w_item;
+    constructor(T w_item) { this.w_item = w_item; }
+    int64 number() { return this?.w_item?.number() ?? -1; }
+}
+void main() {
+    lib.Item s_item = new lib.Item();
+    print(read(s_item));
+    Holder<lib.Item> s_holder = new Holder<lib.Item>(s_item);
+    print(s_holder.number());
+}

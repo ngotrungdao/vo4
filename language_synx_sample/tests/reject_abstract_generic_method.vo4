@@ -1,0 +1,3 @@
+class Note {}
+abstract class Base<T : object> { abstract U read<U : value>(U v_item); }
+void main() { Base<Note> w_base; }

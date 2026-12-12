@@ -1,0 +1,17 @@
+class Number {}
+class Text {}
+class Box<T : object> {}
+class Cache<T : object> { Map<weak T, string> e_map; }
+void main() {
+    Map<weak Box<Number>, int64> s_numbers = new Map<weak Box<Number>, int64>();
+    Map<weak Box<Text>, int64> s_texts = new Map<weak Box<Text>, int64>();
+    Box<Number> s_number = new Box<Number>();
+    Box<Text> s_text = new Box<Text>();
+    s_numbers[s_number] = 1;
+    s_texts[s_text] = 2;
+    Cache<Box<Number>> s_cache = new Cache<Box<Number>>();
+    s_cache.e_map = new Map<weak Box<Number>, string>();
+    Map<weak Box<Number>, string> w_map = s_cache.e_map;
+    w_map?.[s_number] = "ok";
+    print(s_numbers[s_number] == 1 && s_texts[s_text] == 2 && w_map?.[s_number] == "ok");
+}

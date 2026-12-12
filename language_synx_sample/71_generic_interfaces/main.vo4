@@ -1,0 +1,29 @@
+interface Formatter<T : value> {
+    string format(T v_value);
+}
+
+class UnitFormatter implements Formatter<int64> {
+    string format(int64 v_value) { return `${v_value} units`; }
+}
+
+class BoxFormatter implements Formatter<int64> {
+    string format(int64 v_value) { return `${v_value} boxes`; }
+}
+
+class ProductFormatter implements Formatter<string> {
+    string format(string v_value) { return `Product: ${v_value}`; }
+}
+
+void show_quantity(Formatter<int64> w_formatter, int64 v_quantity) {
+    print(w_formatter?.format(v_quantity) ?? "unavailable");
+}
+
+void main() {
+    UnitFormatter s_units = new UnitFormatter();
+    BoxFormatter s_boxes = new BoxFormatter();
+    ProductFormatter s_product = new ProductFormatter();
+    Formatter<string> w_product = s_product;
+    show_quantity(s_units, 3);
+    show_quantity(s_boxes, 3);
+    print(w_product?.format("tea"));
+}

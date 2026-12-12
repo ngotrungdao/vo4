@@ -836,7 +836,7 @@ static int validate_and_build(void *context, FILE *generated, FILE *declarations
 }
 
 int vo4_build_package(Vo4BuildNativePackage build_native,
-                      int locked, int offline, int update, const wchar_t *target) {
+                      int locked, int offline, int update, const wchar_t *target, unsigned disabled_features) {
     Graph graph = {0};
     NativePaths native_paths = {0};
     int status = 1, committed = 0;
@@ -936,9 +936,9 @@ int vo4_build_package(Vo4BuildNativePackage build_native,
         goto cleanup;
     }
     PackageNativeBuild native = {build_native, temp_c, temp_exe, &native_paths};
-    if (!vo4_generate_scoped_native_project(entry, entry_count, generated, 1, p, resolve_module,
+    if (!vo4_generate_scoped_native_project_with_options(entry, entry_count, generated, 1, p, resolve_module,
                                              load_module, &graph, declarations, symbols,
-                                             validate_and_build, &native))
+                                             validate_and_build, &native, disabled_features))
         goto cleanup;
     if (fclose(generated)) {
         generated = NULL;

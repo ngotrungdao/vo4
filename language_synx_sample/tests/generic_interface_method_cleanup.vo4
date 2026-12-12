@@ -1,0 +1,9 @@
+interface Copier { T copy<T : value>(T v_input); }
+class Example implements Copier {
+    T copy<T : value>(T v_input) { return v_input; }
+}
+void main() {
+    Example s_example = new Example();
+    Copier w_example = s_example;
+    print(w_example?.copy(`value:${1}`));
+}

@@ -56,6 +56,7 @@ static Vo4ResolvePackage package_resolver;
 static void *package_context;
 static unsigned module_scope_count;
 static char filesystem_package, native_package;
+unsigned vo4_disabled_features;
 
 void locate(Token token) {
     line = token.line;
@@ -343,7 +344,7 @@ static int generate_project(const Vo4Source *sources, size_t count, FILE *destin
                             Vo4LoadModule load_module, Vo4LoadScopedModule load_scoped,
                             Vo4ResolvePackage resolve, const void *entry_package, void *context,
                             FILE *declarations, FILE *symbols,
-                            Vo4ValidateNative validate, void *validation_context) {
+                            Vo4ValidateNative validate, void *validation_context, unsigned disabled_features) {
     source_path = count ? sources[0].path : "<input>";
     functions = NULL;
     reset_generics();
@@ -351,6 +352,7 @@ static int generate_project(const Vo4Source *sources, size_t count, FILE *destin
     structs = NULL;
     struct_layouts = NULL;
     map_types = NULL;
+    vo4_disabled_features = disabled_features;
     modules = NULL;
     units = NULL;
     entry_module = NULL;
@@ -419,19 +421,28 @@ static int generate_project(const Vo4Source *sources, size_t count, FILE *destin
 int vo4_generate_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
                          Vo4LoadModule load_module, void *context) {
     return generate_project(sources, count, destination, require_main, load_module, NULL, NULL, NULL, context,
-                            NULL, NULL, NULL, NULL);
+                            NULL, NULL, NULL, NULL, 0);
 }
 
 int vo4_generate_native_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
                                 Vo4LoadModule load_module, void *context,
                                 FILE *declarations, FILE *symbols,
                                 Vo4ValidateNative validate, void *validation_context) {
+    return vo4_generate_native_project_with_options(sources, count, destination, require_main, load_module,
+                                                    context, declarations, symbols, validate, validation_context, 0);
+}
+
+int vo4_generate_native_project_with_options(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
+                                             Vo4LoadModule load_module, void *context,
+                                             FILE *declarations, FILE *symbols,
+                                             Vo4ValidateNative validate, void *validation_context,
+                                             unsigned disabled_features) {
     if (!declarations || !symbols || !validate) {
         fputs("invalid external declaration output\n", stderr);
         return 0;
     }
     return generate_project(sources, count, destination, require_main, load_module, NULL, NULL, NULL, context,
-                            declarations, symbols, validate, validation_context);
+                            declarations, symbols, validate, validation_context, disabled_features);
 }
 
 int vo4_generate_scoped_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
@@ -442,7 +453,7 @@ int vo4_generate_scoped_project(const Vo4Source *sources, size_t count, FILE *de
         return 0;
     }
     return generate_project(sources, count, destination, require_main, NULL, load_module,
-                            resolve_package, entry_package, context, NULL, NULL, NULL, NULL);
+                            resolve_package, entry_package, context, NULL, NULL, NULL, NULL, 0);
 }
 
 int vo4_generate_scoped_native_project(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
@@ -450,13 +461,24 @@ int vo4_generate_scoped_native_project(const Vo4Source *sources, size_t count, F
                                        Vo4LoadScopedModule load_module, void *context,
                                        FILE *declarations, FILE *symbols,
                                        Vo4ValidateNative validate, void *validation_context) {
+    return vo4_generate_scoped_native_project_with_options(sources, count, destination, require_main,
+                                                           entry_package, resolve_package, load_module, context,
+                                                           declarations, symbols, validate, validation_context, 0);
+}
+
+int vo4_generate_scoped_native_project_with_options(const Vo4Source *sources, size_t count, FILE *destination, int require_main,
+                                                    const void *entry_package, Vo4ResolvePackage resolve_package,
+                                                    Vo4LoadScopedModule load_module, void *context,
+                                                    FILE *declarations, FILE *symbols,
+                                                    Vo4ValidateNative validate, void *validation_context,
+                                                    unsigned disabled_features) {
     if (!entry_package || !resolve_package || !load_module || !declarations || !symbols || !validate) {
         fputs("invalid package-scoped native compiler input\n", stderr);
         return 0;
     }
     return generate_project(sources, count, destination, require_main, NULL, load_module,
                             resolve_package, entry_package, context, declarations, symbols,
-                            validate, validation_context);
+                            validate, validation_context, disabled_features);
 }
 
 int vo4_generate_sources(const Vo4Source *sources, size_t count, FILE *output, int require_main) {

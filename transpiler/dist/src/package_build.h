@@ -7,6 +7,6 @@
 typedef int (*Vo4BuildNativePackage)(const wchar_t *, const wchar_t *, FILE *, FILE *,
                                     const wchar_t **, size_t, const wchar_t **, size_t);
 int vo4_build_package(Vo4BuildNativePackage build_native,
-                      int locked, int offline, int update, const wchar_t *target);
+                      int locked, int offline, int update, const wchar_t *target, unsigned disabled_features);
 
 #endif

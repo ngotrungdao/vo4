@@ -31,7 +31,7 @@ void main() {
     s_weak.replaceAt(0, s_second);
     print(s_weak.count() == 1 && s_weak[0] != null);
     s_weak.replaceAt(0, null);
-    print(s_weak[0] == null && s_weak.count() == 1);
+    print(s_weak.count() == 0 && s_weak.isEmpty());
 
     List<embed Empty> s_simple = new List<embed Empty>();
     s_simple.add(new Empty());

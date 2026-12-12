@@ -1,0 +1,3 @@
+class Box<T : object> {}
+class Child extends Box<int64> {}
+void main() {}

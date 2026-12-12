@@ -1,0 +1,20 @@
+module generic_interface_app;
+import generic_interface_lib as lib;
+import generic_interface_lib { Reader, TextReader };
+class AppTransformer implements lib.Transform {
+    U echo<U : value>(U v_value) { return v_value; }
+}
+void main() {
+    TextReader s_reader = new TextReader();
+    Reader<string> w_reader = s_reader;
+    print(w_reader?.read());
+    lib.Note s_note = new lib.Note();
+    s_note.v_name = "module";
+    lib.GenericFormatter<lib.Note> s_formatter = new lib.GenericFormatter<lib.Note>();
+    lib.Formatter<lib.Note> w_formatter = s_formatter;
+    print(w_formatter?.format(s_note));
+    AppTransformer s_transformer = new AppTransformer();
+    lib.Transform w_transformer = s_transformer;
+    print(w_transformer?.echo(`cross:${2}`));
+    print(w_transformer?.echo<bool>(true));
+}

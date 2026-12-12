@@ -1,0 +1,11 @@
+class Item {}
+
+void main() {
+    List<weak Item> s_items = new List<weak Item>();
+    Item w_expired;
+    {
+        Item s_item = new Item();
+        w_expired = s_item;
+    }
+    s_items.add(w_expired);
+}

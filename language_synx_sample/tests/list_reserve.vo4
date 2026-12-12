@@ -38,7 +38,7 @@ void main() {
         s_weak.reserve(65);
         print(s_weak.capacity() == 65 && s_weak.count() == 2 && s_weak[0] != null);
     }
-    print(s_weak[0] == null && (s_weak[1]?.v_number ?? 0) == 9);
+    print(s_weak.count() == 1 && (s_weak[0]?.v_number ?? 0) == 9 && s_weak.capacity() == 65);
 
     List<embed Note> s_embedded = new List<embed Note>();
     s_embedded.add(new Note());

@@ -25,15 +25,14 @@ void main() {
         w_expired = s_expiring;
         s_weak.add(s_expiring);
         s_weak.add(s_live);
-        s_weak.add(null);
         s_weak.add(s_expiring);
         s_weak.add(s_live);
         s_weak.reserve(30);
-        print(s_weak.lastIndexOf(w_expired) == 3 && s_weak.lastIndexOf(s_live) == 4);
+        print(s_weak.lastIndexOf(w_expired) == 2 && s_weak.lastIndexOf(s_live) == 3);
     }
-    print(w_expired == null && s_weak.lastIndexOf(w_expired) == 3);
-    print(s_weak.indexOf(null) == 0 && s_weak.lastIndexOf(null) == 3);
-    print(s_weak.removeExpired() == 3 && s_weak.lastIndexOf(null) == -1 && s_weak.lastIndexOf(s_live) == 1);
+    print(w_expired == null && s_weak.lastIndexOf(w_expired) == -1);
+    print(s_weak.indexOf(null) == -1 && s_weak.lastIndexOf(null) == -1);
+    print(s_weak.removeExpired() == 0 && s_weak.lastIndexOf(null) == -1 && s_weak.lastIndexOf(s_live) == 1);
 
     List<embed Item> s_owned = new List<embed Item>();
     s_owned.add(new Item());

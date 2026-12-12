@@ -1,0 +1,6 @@
+class Item {}
+
+void main() {
+    List<weak Item> s_items = new List<weak Item>();
+    s_items.add(null);
+}

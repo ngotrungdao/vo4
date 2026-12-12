@@ -3,9 +3,10 @@ class Note {}
 void main() {
     Map<string, weak Note> s_map = new Map<string, weak Note>();
     Note s_note = new Note();
+    Note s_other = new Note();
     s_map.insert("owned:" + "key", s_note);
     for (string v_key, Note w_value in s_map) {
-        s_map[v_key] = null;
+        s_map[v_key] = s_other;
         int64 v_error = 1 : 0;
     }
 }

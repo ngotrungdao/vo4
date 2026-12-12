@@ -63,6 +63,8 @@ If any other historical rule conflicts with this section, this section wins; do 
 
 * Safety and deterministic cleanup outrank performance; performance remains a primary goal. Release builds retain essential safety checks; proven redundant checks may be removed.
 
+* Do not prohibit a useful capability solely because it requires careful design when it can preserve the ownership and cleanup guarantees. In particular, object-identity keys and set elements are a planned design investigation, not a permanent memory-safety prohibition.
+
 * No claim of absolute leak freedom: legitimate retained objects, weak metadata, compiler/runtime defects and arbitrary native code remain possible sources of memory consumption or leaks.
 
 ## 2. Initial language design and syntax
@@ -297,15 +299,15 @@ Weak handles stay within their owning isolate. Across a potentially invalidating
 
 * Fixed Array and dynamic List; value elements inline, weak elements nonowning, embedded elements owned. `List<Person>` ambiguous and prohibited; use `List<weak Person>` or `List<embed Person>`. Embedded elements created directly in collection; no insert existing object/extract/transfer.
 
-The compiler supports `List<T>` for implemented primitives, nullable primitives, strings and structs. Values occupy a contiguous buffer. Strings follow the same value copy and cleanup rules as string variables. `List<weak T>` stores counted weak handles to existing objects. Logical destruction clears all registered list slots to null in place and releases their handles without allocating. Length, indices, and the structural version stay the same. The weak control block is reclaimed when the last handle is released. An ordinary `w_` copy still keeps its control block until that copy is released.
+The compiler supports `List<T>` for implemented primitives, nullable primitives, strings and structs. Values occupy a contiguous buffer. Strings follow the same value copy and cleanup rules as string variables. `List<weak T>` stores counted weak handles to live objects. Logical destruction removes registered list entries and releases their handles without allocating; later indices shift and active iterators adjust safely. The weak control block is reclaimed when the last handle is released. An ordinary `w_` copy still keeps its control block until that copy is released.
 
-Each live weak-list entry registers its list and index with the target's control block. This registration survives backing-buffer growth. Removal and `removeExpired()` update the indices of moved entries. Replacement, removal, and list destruction unregister live entries and release their handles. `removeExpired()` compacts null slots explicitly.
+Each live weak-list entry registers its list and index with the target's control block. This registration survives backing-buffer growth. Removal updates the indices of moved entries. Replacement, removal, and list destruction unregister live entries and release their handles. Null or expired insertion fails; assigning one to an existing index removes the entry. `removeExpired()` remains for compatibility and returns zero after automatic cleanup.
 
 `List<string>.join(separator)` copies list entries and separators into an independently owned string. The compiler tracks the result buffer before construction and revalidates weak receivers after evaluating the separator. Empty lists return an empty string.
 
 Value-list search uses the same equality code as `==`, including exact string equality, nullable presence checks, and fieldwise struct equality. The compiler evaluates the search value once and revalidates weak receivers before scanning. Scanning borrows each entry without allocating or copying its string buffer. The cleanup stack releases any temporary search value.
 
-Weak and embedded lists search by live target identity. A null or expired search value matches null slots in a weak list and finds no match in an embedded list. The scan borrows object addresses for immediate comparison, without allocating or retaining a weak handle per entry. Weak receivers are revalidated after argument evaluation, and temporary handles created while evaluating a receiver or argument follow ordinary cleanup.
+Weak and embedded lists search by live target identity. A null or expired search value finds no match. The scan borrows object addresses for immediate comparison, without allocating or retaining a weak handle per entry. Weak receivers are revalidated after argument evaluation, and temporary handles created while evaluating a receiver or argument follow ordinary cleanup.
 
 `lastIndexOf(value)` uses the same value equality, object identity, and nullable receiver rules as `indexOf(value)`. It scans from the final slot and stops at the first match encountered. Direction does not change temporary-value or weak-handle cleanup.
 
@@ -327,23 +329,85 @@ Embedded lists use `insertAt(index, new T(...))` with the same bounds. The compi
 
 * Evaluate collection/index once, revalidate after RHS; position semantics, expired skips, invalid bounds throws. Compound RHS before current value read, checked arithmetic, final access non-suspending.
 
-* Structural version fail-fast iteration; replacing value/weak not structural, reserve not structural, embedded create/destroy structural. Expired weak entries remain. Iterator compiler-managed, retains weak collection, no raw pointer/escape, expired collection ends, cleanup all exits, prevent version wrap.
+* Explicit structural changes are rejected during iteration; reserve and replacement of a value or live weak entry are not structural. Expiration automatically removes weak entries and adjusts active iterators. Iterator compiler-managed, retains weak collection, no raw pointer/escape, expired collection ends, cleanup all exits, prevent version wrap.
 
 * Embedded replacement constructs new before destroying old; failure preserves old, no suspension or reentrant structural mutation of same collection.
 
-* Maps hash table with insertion order; value/weak/embed values. Immutable copied keys: integer/string/char/bool/enum/flags/eligible structs/distinct; no float/nullable/object keys or custom hash/equality V1. Missing null, containsKey, duplicate insert error, replace existing only, value/weak upsert, remove bool. Fail-fast structural iteration, expired weak entries remain. Key evaluated once, revalidate, missing compound throws. Open addressing and separate ordered entries proposed, randomized string hash, geometric growth, failure preserves state, stable embedded identities.
+* Maps hash table with insertion order; value/weak/embed values. Current keys are immutable copied values: integer/string/char/bool/enum/flags/eligible structs/distinct; float, nullable and object keys and custom hash/equality are not currently supported. Approved object-identity key rules are recorded below. Missing null, containsKey, duplicate insert error, replace existing only, value/weak upsert, remove bool. Explicit structural mutation is forbidden during iteration; expired weak values cause automatic entry removal. Key evaluated once, revalidate, missing compound throws. Open addressing and separate ordered entries proposed, randomized string hash, geometric growth, failure preserves state, stable embedded identities.
 
 The compiler's first map milestone implements value maps with `int64`, `bool`, `string`, and eligible struct keys. The runtime uses open addressing and separate insertion-ordered entry pointers. It hashes strings with an operating-system seed and checks key equality after a hash match. A rehash installs the new buffers only after allocation succeeds. A failed insertion leaves existing keys, values, and order intact, and staged buffers are reclaimed. Structural edits are rejected during active iteration, while updating an existing value is allowed.
 
-Weak-reference maps use `Map<K, weak T>`. Each live stored handle registers the value slot with the target's weak control block. Map entries have stable addresses across rehashing. Target destruction clears those slots and releases the map's handles immediately, preserving the keys and iteration order. Replacement, removal, and map destruction unregister live handles. `removeExpired()` removes null-valued keys explicitly and releases their key storage.
+Weak-reference maps use `Map<K, weak T>`. Each live stored handle registers its entry with the target's weak control block. Map entries have stable addresses across rehashing. Target destruction removes affected entries and releases their handles and keys; active iterators adjust safely. Inserting a null or expired reference fails; assigning one removes an existing key. Replacement, removal, and map destruction unregister live handles. `removeExpired()` remains for compatibility and returns zero after automatic cleanup.
 
 Embedded maps use `Map<K, embed T>` with explicit `insert(key, new T(...))` and `replace(key, new T(...))`. The cleanup stack owns the staged subtree until the key and map are revalidated and installation succeeds. Duplicate insertion and replacement of a missing key fail before construction. A failing or abandoned construction releases the staged subtree and temporary key. Successful replacement keeps the key's position and destroys the previous subtree. Structural edits to the same map during construction are prohibited. Clearing invalidates all owned subtrees before reclaiming any of them.
 
 Map `for ... in` supports a key binding alone or a key and value binding together. Value maps copy both fields into iteration-scoped values. Weak and embedded maps copy the key and create a scoped weak observation of the value. The cleanup stack releases both bindings on every exit. The iterator holds only a weak handle to the map and revalidates it before each iteration. No key/value pair object is allocated.
 
-* Sets same key rules and insertion order, add bool, fail-fast. Set operations use caller-provided results and alias-safe temporary before commit.
+* Current sets use the same value-key rules and insertion order, add bool, and fail-fast iteration. Set operations use caller-provided results and alias-safe temporary before commit. Approved object-element rules are recorded below.
 
 The compiler represents `Set<T>` as a key-only table on the map runtime. It uses the same key copying, equality, hashing, probing, and insertion order. Union, intersection, and difference build a temporary set registered for automatic cleanup. On success, the runtime transfers its storage into the existing destination object. A failed allocation releases the temporary set and preserves both inputs and the destination, including when the destination aliases an input.
+
+### Planned object-identity collections
+
+The designer approved the following rules and collection syntax for embedded object-identity map keys and set elements. These forms are not yet implemented. The approval does not change ownership rules or expand the current `hashable` constraint.
+
+* `Set<embed T>` owns objects created with `add(new T(...))`; `Map<embed T, V>` owns keys created with `insert(new T(...), value)`. The qualifier describes the entries, not the collection's own lifetime. A weak reference may observe the collection itself and use the existing null-aware receiver rules; it does not own the collection or its entries.
+* Equality is object identity, not field equality. Different objects remain distinct even if their fields match; multiple weak references to the same live object match. Hash collisions must be resolved by identity comparison, and address reuse must not make an expired reference match a new object.
+* For a live collection, null or expired key/element arguments are not found by `contains`, `remove`, or map lookup. An absent weak collection receiver retains existing null-aware behavior.
+* Embedded keys and elements are owned by their collection and constructed fresh there. Existing objects cannot be adopted or transferred. Removing or replacing an embedded object where supported, clearing its collection, or destroying its collection destroys it and expires outside weak references. Removing a map entry also cleans up its value according to its ownership kind.
+* An existing weak reference to an embedded key can be used to look up or remove its entry, or update its value. Indexed updates for missing embedded keys fail instead of adopting the reference. Replacing an embedded value uses the existing `replace(key, new Value(...))` pattern; changing a key requires removing the entry and inserting a freshly constructed key.
+* Object keys and elements are observed during iteration through weak bindings such as `T w_item`.
+* Failed construction or insertion cleans up staged objects and leaves the collection unchanged. Reentrant mutation, argument revalidation, exception cleanup, and exactly-once release must be addressed in the detailed design.
+
+The designer subsequently chose automatic expiration for weak lists, sets, and maps, including `Set<weak T>` and `Map<weak T, V>`. A weak reference to an owning collection remains distinct from a collection of weak references. Automatic cleanup is implemented for weak lists, weak sets, weak-value maps, and weak-key maps with value or weak values. Weak-key maps with embedded values remain unimplemented:
+
+The compiler independently disables weak sets with `--no-weak-sets` and weak
+map keys with `--no-weak-map-keys`; both are enabled by default. These are
+compile-time checks, including imported modules and package dependencies, so
+existing executables must be rebuilt. A failed package build preserves its
+previous executable.
+
+* Remove an entry automatically when its weak target dies, rather than retaining a null entry. A weak-key map releases its associated value; a weak-value map removes the key as well. If a map has both a weak key and a weak value, expiration of either removes the whole entry and releases the other handle.
+* Reject insertion of null or already-expired weak references. Assigning null or an expired weak reference to an existing weak list or map value removes the entry; list elements shift and map keys are removed. Assigning null to a missing map key leaves the map unchanged. List index bounds checks still apply.
+* Automatic expiration during iteration does not trigger the structural-mutation error. Iteration skips entries that expire before their turn and continues in order without accidentally skipping surviving entries. A current weak binding becomes null if its target dies during the body. Explicit structural edits retain the existing iteration rules.
+* Keep existing weak-list and weak-value-map `removeExpired()` methods for compatibility; after automatic cleanup they normally remove nothing and return zero.
+
+Automatic removal avoids accumulation of expired entries, but live entries and retained peak capacity can still consume memory. It does not rule out compiler or runtime bugs. Safe implementation must handle unregistering collections that die first, expiration during iteration, cascading removal and embedded-value destruction, reentrancy, and exactly-once cleanup without leaving stale links.
+
+Weak-set union, intersection, and difference produce weak observations and support destination aliasing. The earlier proposed weak-set results for embedded set operations and weak-key cleanup APIs are not approved for implementation. Union, intersection, and difference cannot produce another owning set containing the same embedded objects; their behavior for embedded sets remains open. Existing value-set operations remain unchanged.
+
+Weak-key maps with embedded values must remain rejected until cascading
+invalidation is safe. Removing an expired entry may destroy its embedded
+subtree while another ownership traversal or collection operation is active.
+Any solution must keep active traversal and collection pointers valid, handle
+overlapping destruction requests exactly once without an unbounded retained
+queue, and finish expiration before returning to user code. Collection `clear`
+and replacement, nested maps and lists, and runtime validation during callbacks
+must be included in that analysis. Staged construction must revalidate both the
+key and receiver and preserve the old value on failure. The existing nested
+weak-key lifetime tests exercise currently supported value maps; they do not
+establish safety for embedded values.
+
+A synthetic runtime experiment attaching an owned child to an existing weak-key
+entry exposed a runtime-validation failure when key expiration recursively
+destroyed that child: the expiring registration had been unlinked but remained
+in the debug registry. Validation now tracks the in-progress invalidation and
+continues checking the remaining registrations. Synthetic cascading and
+collection-first probes check exactly-once destruction and allocation cleanup;
+they bypass the language's type rejection and do not establish that embedded
+values are safe to enable.
+
+A separate synthetic runtime probe built a 12,000-entry chain in which each
+entry's embedded value was the next entry's weak key. Destroying the first key
+overflowed the Windows thread stack because expiration recursively destroys
+each following value. The probe bypassed the language's type rejection; this
+is a blocker for enabling the type, not a demonstrated failure of an accepted
+Vo4 program. Cleanup must process such chains iteratively without allocating
+during destruction or retaining expired entries afterward. A pending-destruction
+design must also handle overlapping subtrees and collection `clear` without
+invalidating active traversal or collection pointers.
+
+Weak sets and weak-key maps use shared weak-control-block identity and unregister entries when either the target or collection dies. Remaining operational details, including embedded set operations, reentrancy, construction sequencing, and argument revalidation, remain open. Obtain approval for any further new syntax before implementation. Tests must cover identity reuse, ownership, aliasing, automatic expiration, iteration, cascading cleanup, and allocation-failure accounting; passing tests is not proof of leak freedom.
 
 * Binary Array<byte>/List<byte> contiguous, explicit endian, safe unaligned access, validate entire range before writes, no partial write/raw pointer, snapshot cross-isolate.
 
@@ -402,9 +466,16 @@ The compiler represents `Set<T>` as a key-only table on the map runtime. It uses
 * The current compiler supports top-level generic value functions such as `T identity<T : value>(T v_input)`. Calls can supply a full type tuple explicitly with `identity<string>("Bình")` or infer it with `identity("Bình")`. Inference uses argument types and expected result types under the current overload rules and rejects missing or conflicting type information. Both forms use the same concrete specialization and cleanup rules, including allocation-failure unwinding for strings. See the generic-functions section of [syntax_design_decision.md](syntax_design_decision.md) for the implemented syntax and scope.
 
 * Generic functions also support `T : object` in weak parameters such as `T w_item`. Explicit calls supply a class, and inferred calls use the argument's static class even after its weak target expires. Specializations use the ordinary weak-call cleanup rules.
-* Generic methods on classes and structs, including generic types, use generic-function constraints, inference and specialization with normal receiver ownership and cleanup. Method type parameters cannot shadow owner type parameters. Class methods may be static; virtual and interface methods remain future work.
+* Generic functions and methods support `unmanaged`, `numeric`, and `integer`: unmanaged values exclude strings and managed structs; numeric currently accepts `int64`, `float32`, and `float64`, while integer accepts `int64`. Numeric and integer type arguments must be non-nullable.
+* The `hashable` generic constraint uses the existing `Map` key and `Set` element eligibility rules, including eligible structs with managed string fields. Generic structs still require `unmanaged` alongside it.
+* Generic parameters can combine constraints with `&`, including named class and interface bounds. The concrete argument must satisfy every constraint; generic bounds are invariant and can reference other parameters. Object and value constraints cannot be combined. Ownership remains determined by the ordinary weak and embedded rules.
+* Generic methods on classes and structs, including generic types, use generic-function constraints, inference and specialization with normal receiver ownership and cleanup. Method type parameters cannot shadow owner type parameters. Class methods may be static but cannot be declared virtual, abstract, or override.
 
-* Concrete generic classes support explicit `object` type arguments, embedded fields such as `T e_item`, and weak fields such as `T w_item`. The compiler specializes `new T(...)` against the concrete child constructor. Embedded ownership, weak expiration and handle release, and rollback on constructor or allocation failure follow the ordinary class rules.
+* Generic interfaces support explicit, invariant specializations with `value`, `hashable`, `object`, and named class/interface constraints. Ordinary and generic interfaces can declare generic methods, and ordinary and generic classes can implement them; interface views remain weak. Implementations may use broader constraints, provided they accept every type argument tuple permitted by the interface method; for example, `numeric` can satisfy `integer`. Parameter and result types must match, including ownership. The compiler rejects relationships it cannot prove.
+
+* Generic classes support explicit class type arguments with `object` or named class/interface constraints, embedded fields such as `T e_item`, and weak fields such as `T w_item`. The compiler specializes `new T(...)` against the concrete child constructor. Embedded ownership, weak expiration and handle release, and rollback on constructor or allocation failure follow the ordinary class rules.
+
+* Ordinary and generic classes can extend specialized generic classes, including abstract bases and bases using forwarded type arguments. Constructors, virtual dispatch, weak views, and cleanup follow the existing inheritance rules. Directly extending a type parameter is not yet supported.
 
 * Generic structs support `T : unmanaged` with explicit type arguments. Strings and structs containing string fields cannot satisfy that constraint. An explicitly declared string field makes its containing specialization managed while its type arguments still satisfy `unmanaged`. The ordinary ban on object-reference fields applies to every specialization.
 
@@ -1759,6 +1830,8 @@ An attempted structural edit to a live list with active iterators raises a runti
 
 [Transcript message 248](Programming%20Memory%20Model.md#248-assistant)
 
+The object-key prohibition in CO-100 and CO-102 is historical. Weak object-identity keys with value-type or weak values are implemented as described in §6; embedded keys and weak-key maps with embedded values remain planned.
+
 | Rule   | Recorded decision                                                        | V1 note |
 | ------ | ------------------------------------------------------------------------ | ------- |
 | CO-96  | `Map<K, V>` uses a hash-table implementation.                            | —       |
@@ -1818,6 +1891,8 @@ An attempted structural edit to a live list with active iterators raises a runti
 
 [Transcript message 254](Programming%20Memory%20Model.md#254-assistant)
 
+CO-138 through CO-142 describe historical behavior, superseded for weak lists and weak-value maps by automatic expiration above.
+
 | Rule   | Recorded decision                                                 | V1 note |
 | ------ | ----------------------------------------------------------------- | ------- |
 | CO-134 | Nullable primitive map values are supported.                      | —       |
@@ -1874,6 +1949,8 @@ An attempted structural edit to a live list with active iterators raises a runti
 ### Message 260 — Finalized set rules
 
 [Transcript message 260](Programming%20Memory%20Model.md#260-assistant)
+
+CO-171 and CO-172 describe the historical decision and current implementation. Approved future object-identity set rules are recorded under §6; the historical prohibition is not permanent.
 
 | Rule   | Recorded decision                                                      | V1 note |
 | ------ | ---------------------------------------------------------------------- | ------- |

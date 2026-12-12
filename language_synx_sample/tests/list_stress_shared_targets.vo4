@@ -24,8 +24,8 @@ void main() {
         print(s_starred.remove(s_temporary) && s_starred.lastIndexOf(s_temporary) == 1);
     }
 
-    print(w_expired == null && s_recent.lastIndexOf(null) == 3 && s_starred.lastIndexOf(null) == 1);
-    print(s_recent.removeAll(w_expired) == 3 && s_starred.removeExpired() == 1);
+    print(w_expired == null && s_recent.lastIndexOf(null) == -1 && s_starred.lastIndexOf(null) == -1);
+    print(s_recent.removeAll(w_expired) == 0 && s_starred.removeExpired() == 0);
     print(s_recent.count() == 1 && s_starred.count() == 1);
     print((s_recent[0]?.v_id ?? 0) == 11 && (s_starred[0]?.v_id ?? 0) == 11);
     s_recent.clear();

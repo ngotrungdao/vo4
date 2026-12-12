@@ -1,0 +1,7 @@
+class Base {}
+class Other {}
+bool accept<T : Base>(T w_item) { return w_item == null; }
+void main() {
+    Other s_other = new Other();
+    print(accept(s_other));
+}

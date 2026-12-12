@@ -1,0 +1,5 @@
+class Item {}
+void main() {
+    Set<weak Item> s_items = new Set<weak Item>();
+    s_items.add(null);
+}

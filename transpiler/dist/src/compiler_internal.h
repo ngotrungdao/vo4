@@ -45,7 +45,9 @@ struct SourceUnit {
 };
 typedef struct TypeParameter TypeParameter;
 typedef struct TypeArgument TypeArgument;
+typedef struct TypePattern TypePattern;
 typedef struct StructType StructType;
+int same_collection_referent(Token left, Token right);
 typedef struct {
     const char *rest;
     Token token;
@@ -73,6 +75,13 @@ struct TypeArgument {
     struct Class *class_type;
     Token unresolved_name;
 };
+struct TypePattern {
+    Token name;
+    unsigned parameter;
+    TypeArgument *owner_argument;
+    int nullable, ownership;
+    TypePattern *arguments, *next;
+};
 typedef struct {
     const char *name;
     const char *runtime;
@@ -92,12 +101,15 @@ typedef struct MapType {
     /* A void value denotes a key-only Set. Map values cannot be void. */
     Type key, value;
     Token declaration;
+    Token key_referent_name;
+    struct Class *key_referent;
     Token referent_name;
     struct Class *referent;
     struct MapType *next;
 } MapType;
 extern MapType *map_types;
-int intern_map_type(Token declaration, Type key, Type value, Token referent);
+extern unsigned vo4_disabled_features;
+int intern_map_type(Token declaration, Type key, Type value, Token key_referent, Token referent);
 MapType *map_type(int id);
 int map_key_supported(Type type);
 typedef enum {
@@ -154,6 +166,7 @@ typedef struct Binding {
     int static_member;
     int closure_owner;
     unsigned type_parameter;
+    TypePattern *type_pattern;
 } Binding;
 struct StructType {
     Token name;
@@ -168,7 +181,7 @@ struct StructType {
     int callable_type;
     Type callable_result;
     CallableParameter *callable_parameters;
-    Token unmanaged_use;
+    Token unmanaged_use, hashable_use;
     int exported;
     Module *module;
     Binding *fields;
@@ -258,6 +271,8 @@ typedef struct Function {
     Type external_result;
     int external_called;
     unsigned specialization_id;
+    TypeArgument *generic_arguments;
+    struct Function *generic_origin;
     struct Function *virtual_root;
     struct Function *next;
 } Function;
@@ -268,7 +283,13 @@ enum { BUILTIN_FILE_NONE, BUILTIN_FILE_READ, BUILTIN_FILE_WRITE,
 typedef struct GenericSignature {
     Function function;
     unsigned type_count, result_parameter;
+    TypePattern *result_pattern;
 } GenericSignature;
+typedef enum {
+    GENERIC_CONSTRAINTS_INCOMPATIBLE,
+    GENERIC_CONSTRAINTS_COMPATIBLE,
+    GENERIC_CONSTRAINTS_UNKNOWN
+} GenericConstraintRelation;
 typedef struct {
     const char *code;
     Type type;
@@ -321,6 +342,7 @@ Function *find_function(Token name);
 Function *find_function_call(Expression *call);
 unsigned parameter_count(Function *function);
 Function *find_method(Class *owner, const char *name);
+int same_function_signature(Function *left, Function *right);
 Function *resolve_method(Expression *e, Binding *receiver);
 Function *resolve_static_method(Expression *e, Class *owner);
 Function *resolve_struct_method(Expression *e, StructType *structure);
@@ -331,6 +353,7 @@ Class *require_class(Token name);
 Class *reference_class(Token name, int list_type);
 int is_subclass(Class *actual, Class *expected);
 int implements_interface(Class *actual, Class *interface_type);
+void validate_generic_constraints(void);
 void require_concrete(Class *class_type);
 Binding *object_binding(Expression *e);
 Binding *resolve_list_receiver(Expression *e);
@@ -345,6 +368,8 @@ Function *specialize_call(Expression *call, TypeArgument *arguments);
 Function *specialize_method_call(Expression *call, Function *method, TypeArgument *arguments);
 GenericSignature *generic_signature(Token name);
 GenericSignature *generic_method_signature(Function *method);
+int generic_method_signature_matches(Function *left, Function *right);
+GenericConstraintRelation generic_method_constraints_relation(Function *required, Function *implementation);
 int has_generic_functions(void);
 Function *infer_generic_call(Expression *call, Type expected, int required);
 Function *infer_generic_method(Expression *call, Function *method, Type expected, int required);
@@ -352,6 +377,7 @@ void validate_specialization_types(void);
 FILE *open_function_output(void);
 int generic_function_export(Token name);
 int generic_class_export(Token name);
+int generic_interface_export(Token name);
 int generic_struct_export(Token name);
 void validate_generic_struct_names(void);
 StructType *intern_generic_struct(GenericTypeUse *use);

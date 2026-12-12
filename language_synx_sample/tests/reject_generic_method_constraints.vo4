@@ -1,0 +1,5 @@
+interface Numeric { T identity<T : numeric>(T v_value); }
+class Bad implements Numeric {
+    T identity<T : integer>(T v_value) { return v_value; }
+}
+void main() {}

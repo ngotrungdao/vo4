@@ -1,0 +1,4 @@
+class Note {}
+class Box<T : object> { constructor(int64 v_number) {} }
+class Child extends Box<Note> { constructor() {} }
+void main() { Child s_child = new Child(); }

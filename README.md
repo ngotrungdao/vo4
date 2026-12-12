@@ -64,6 +64,13 @@ These examples cover the newer implemented features. Output values in the table 
 | [68_nested_patterns](language_synx_sample/68_nested_patterns/main.vo4) | Destructure a delivery and its nested address | `order-42`, `Hanoi` |
 | [69_generic_methods](language_synx_sample/69_generic_methods/main.vo4) | Format values of different types with one method | `Item: tea`, `Quantity: 3`, `Paid: true` |
 | [70_generic_type_methods](language_synx_sample/70_generic_type_methods/main.vo4) | Generic methods on a generic class and struct | `tea: 3`, `Product 42, quantity 3` |
+| [71_generic_interfaces](language_synx_sample/71_generic_interfaces/main.vo4) | Type-safe formatting through weak generic interface views | `3 units`, `3 boxes`, `Product: tea` |
+| [72_generic_inheritance](language_synx_sample/72_generic_inheritance/main.vo4) | Specialize and extend a generic product container | `Store: tea`, `Shelf: coffee` |
+| [73_abstract_generic_classes](language_synx_sample/73_abstract_generic_classes/main.vo4) | Implement a shared abstract generic report | `tea: in stock`, `coffee: reorder` |
+| [74_generic_constraints](language_synx_sample/74_generic_constraints/main.vo4) | Use numeric, integer, and unmanaged constraints | `8`, `14`, `4` |
+| [75_generic_named_constraints](language_synx_sample/75_generic_named_constraints/main.vo4) | Require an interface for a generic class and function | `tea`, `Product: tea` |
+| [76_multiple_constraints](language_synx_sample/76_multiple_constraints/main.vo4) | Combine base-class and interface constraints | `42: tea` |
+| [77_hashable_constraint](language_synx_sample/77_hashable_constraint/main.vo4) | Use hashable values as set elements | `true`, `true` |
 
 In example 52, the closure captures the original factor by value. In example 54, the borrowed pointer refers to C static storage and must not be freed; the owned resource is automatically closed when an exception leaves its scope, as shown by the active-resource count.
 
@@ -80,6 +87,12 @@ For examples 49–52, 59–60, and 64, compile and run the desired source, for e
 & $vo4c '.\language_synx_sample\49_exceptions\main.vo4'
 & '.\language_synx_sample\49_exceptions\main.exe'
 ```
+
+Weak sets and weak-key maps are enabled by default. Pass `--no-weak-sets`
+or `--no-weak-map-keys` to `vo4c` or `vo4c build` to reject the respective
+types, including in dependencies. The switches are independent and can be
+combined. They apply at compilation time: rebuild programs for changes to
+take effect. A failed package build preserves its previous executable.
 
 For the local package example:
 

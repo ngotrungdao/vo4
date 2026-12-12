@@ -1,0 +1,74 @@
+interface Named { int64 number(); }
+class Item implements Named { int64 v_number; int64 number() { return this?.v_number ?? 0; } }
+class Holder { Item e_first; Item e_second; Item e_third; }
+
+void main() {
+    Holder s_holder = new Holder();
+    s_holder.e_first = new Item();
+    s_holder.e_second = new Item();
+    s_holder.e_third = new Item();
+    s_holder.e_first?.v_number = 1;
+    s_holder.e_second?.v_number = 2;
+    s_holder.e_third?.v_number = 3;
+    Set<weak Item> s_left = new Set<weak Item>();
+    Set<weak Item> s_right = new Set<weak Item>();
+    Set<weak Item> s_result = new Set<weak Item>();
+    print(s_left.add(s_holder.e_first) && s_left.add(s_holder.e_first) == false);
+    print(s_left.add(s_holder.e_second) && s_right.add(s_holder.e_second));
+    print(s_right.add(s_holder.e_third) && s_left.contains(null) == false && s_left.remove(null) == false);
+    s_result.add(s_holder.e_third);
+    s_left.union(s_right, s_result);
+    print(s_result.count() == 3 && s_result.contains(s_holder.e_first) && s_result.contains(s_holder.e_third));
+    s_left.intersection(s_right, s_right);
+    print(s_right.count() == 1 && s_right.contains(s_holder.e_second));
+    s_result.difference(s_right, s_result);
+    print(s_result.count() == 2 && s_result.contains(s_holder.e_first) && s_result.contains(s_holder.e_third));
+    int64 v_outer = 0;
+    int64 v_inner = 0;
+    for (Item w_outer in s_result) {
+        int64 v_number = w_outer?.v_number ?? 0;
+        v_outer = v_outer + v_number;
+        print(s_result.add(w_outer) == false);
+        if (v_number == 1) {
+            for (Item w_inner in s_result) {
+                v_inner = v_inner + (w_inner?.v_number ?? 0);
+                if (w_inner?.v_number == 1) { s_holder.e_first = null; }
+            }
+            print(w_outer == null);
+        }
+    }
+    print(v_outer == 4 && v_inner == 4 && s_result.count() == 1 && s_left.count() == 1);
+    Item w_expired;
+    {
+        Item s_temp = new Item();
+        w_expired = s_temp;
+        s_result.add(s_temp);
+    }
+    print(w_expired == null && s_result.contains(w_expired) == false && s_result.remove(w_expired) == false && s_result.count() == 1);
+    s_holder.e_second = null;
+    s_holder.e_third = null;
+    print(s_left.isEmpty() && s_right.isEmpty() && s_result.isEmpty());
+
+    s_holder.e_first = new Item();
+    s_holder.e_second = new Item();
+    s_holder.e_third = new Item();
+    {
+        Set<weak Item> s_short = new Set<weak Item>();
+        print(s_short.add(s_holder.e_first) && s_short.add(s_holder.e_second) && s_short.count() == 2);
+    }
+    print(s_holder.e_first != null && s_holder.e_second != null);
+    s_left.add(s_holder.e_first);
+    s_left.add(s_holder.e_second);
+    s_left.add(s_holder.e_third);
+    int64 v_visited = 0;
+    for (Item w_item in s_left) {
+        v_visited = v_visited + 1;
+        if (v_visited == 1) { s_holder.e_second = null; }
+    }
+    print(v_visited == 2 && s_left.count() == 2 && s_left.contains(w_expired) == false);
+    Set<weak Named> s_views = new Set<weak Named>();
+    Named w_view = s_holder.e_first;
+    print(s_views.add(w_view) && s_views.contains(s_holder.e_first) && s_views.add(s_holder.e_first) == false);
+    s_holder.e_first = null;
+    print(w_view == null && s_views.isEmpty() && s_left.count() == 1);
+}

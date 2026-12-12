@@ -1,0 +1,60 @@
+enum Status { Ready, Done }
+struct Point { int64 v_x; bool v_valid; }
+struct Location { Point v_point; }
+
+T copy<T : unmanaged>(T v_value) { return v_value; }
+T sum<T : numeric>(T v_first, T v_second) { return v_first + v_second; }
+T double_value<T : integer>(T v_value) { return v_value + v_value; }
+T? optional<T : numeric>(T? v_value) { return v_value; }
+T zero<T : numeric>() { T v_value; return v_value; }
+T forward<T : integer>(T v_value) { return double_value<T>(v_value); }
+U label<T : unmanaged, U : value>(T v_unused, U v_value) { return v_value; }
+
+class Note {}
+class Calculator<T : object> {
+    U sum<U : numeric>(U v_first, U v_second) { return v_first + v_second; }
+    U copy<U : unmanaged>(U v_value) { return v_value; }
+}
+struct Counter<T : unmanaged> {
+    T v_value;
+    U double_value<U : integer>(U v_value) { return v_value + v_value; }
+    U update<U : integer>(U v_new) { this.v_value = v_new; return v_new; }
+    U forward<U : integer>(U v_new) { return this.update<U>(v_new); }
+}
+
+void main() {
+    print(sum(2, 3));
+    print(sum<float64>(1.5, 2.5) == 4.0);
+    float32 v_single = 1.5;
+    print(sum(v_single, v_single) == 3.0);
+    print(sum<float32>(v_single, v_single) == 3.0);
+    print(sum(1.5, 2.5) == 4.0);
+    float32 v_zero = zero();
+    print(v_zero == 0.0);
+    print(double_value(6));
+    print(forward(7));
+    int64? v_optional = 7;
+    print(optional(v_optional) ?? -1);
+    print(optional<int64>(null) ?? -1);
+    Point v_point = copy(Point(8, true));
+    print(v_point.v_x);
+    Location v_location = copy(Location(v_point));
+    print(v_location.v_point.v_x);
+    print(copy<bool>(true));
+    print(copy(false) == false);
+    int64? v_nullable = copy<int64?>(null);
+    print(v_nullable == null);
+    Status? v_status = Status.Ready;
+    print(copy(Status.Ready) == Status.Ready);
+    Status? v_status_copy = copy(v_status);
+    Status? v_status_explicit = copy<Status?>(v_status);
+    print(v_status_copy == Status.Ready && v_status_explicit == Status.Ready);
+    print(label(v_point, `item:${9}`));
+    Calculator<Note> s_calculator = new Calculator<Note>();
+    print(s_calculator.sum(4, 5));
+    print(s_calculator.copy(v_point).v_x);
+    Counter<int64> v_counter = Counter<int64>(1);
+    print(v_counter.double_value<int64>(10));
+    print(v_counter.forward(11));
+    print(v_counter.v_value);
+}

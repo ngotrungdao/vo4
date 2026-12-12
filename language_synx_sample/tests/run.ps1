@@ -71,7 +71,19 @@ try {
             throw "Package scope rejection failed: $($missingScope.Text)"
         }
         Write-Output 'PASS package-scoped module identities'
+        $probeFiles += 'generic-pattern-probe.exe'
+        & $tcc '-std=c99' '-I' $compilerSource -o generic-pattern-probe.exe (Join-Path $PSScriptRoot 'generic_pattern_probe.c') @scopeUnits
+        if ($LASTEXITCODE) { throw 'Generic type pattern probe build failed' }
+        Invoke-CheckedProgram '.\generic-pattern-probe.exe' @() 0 ''
+        Write-Output 'PASS generic type patterns'
         & (Join-Path $PSScriptRoot 'package_build_tests.ps1') -Compiler $compiler
+        & (Join-Path $PSScriptRoot 'weak_collection_switch_tests.ps1') -Compiler $compiler
+        $probeFiles += 'weak-collection-switch-probe.exe', 'switch-probe-output.c', 'switch-probe-declarations.txt', 'switch-probe-symbols.txt'
+        & $tcc '-std=c99' '-I' $compilerSource -o weak-collection-switch-probe.exe (Join-Path $PSScriptRoot 'weak_collection_switch_probe.c') @scopeUnits
+        if ($LASTEXITCODE) { throw 'Weak collection switch probe build failed' }
+        $switchProbe = Invoke-Captured '.\weak-collection-switch-probe.exe' @()
+        if ($switchProbe.Status -ne 0) { throw "Weak collection switch API probe failed: $($switchProbe.Text)" }
+        Write-Output 'PASS weak collection switch API resets'
         & (Join-Path $PSScriptRoot 'external_declaration_tests.ps1') -Compiler $compiler
         & (Join-Path $PSScriptRoot 'native_header_tests.ps1') -Compiler $compiler -Tcc $tcc
         & (Join-Path $PSScriptRoot 'native_library_tests.ps1') -Compiler $compiler -Tcc $tcc
@@ -87,6 +99,8 @@ try {
         & (Join-Path $PSScriptRoot 'filesystem_directory_tests.ps1') -Compiler $compiler -Tcc $tcc
         & (Join-Path $PSScriptRoot 'filesystem_removal_tests.ps1') -Compiler $compiler -Tcc $tcc
         & (Join-Path $PSScriptRoot 'generic_method_package_tests.ps1') -Compiler $compiler
+        & (Join-Path $PSScriptRoot 'generic_interface_package_tests.ps1') -Compiler $compiler
+        & (Join-Path $PSScriptRoot 'generic_inheritance_package_tests.ps1') -Compiler $compiler
         & (Join-Path $PSScriptRoot 'example_tests.ps1') -Compiler $compiler -Tcc $tcc
         $cases = @(
             @{ Name = 'unsafe_blocks'; Status = 0; Output = "true`ntrue`n42`ntrue`n2"; RuntimeValidation = $true },
@@ -164,7 +178,28 @@ try {
             @{ Name = 'value_map_duplicate'; Status = 1; Output = 'VO4 duplicate map key'; SweepFaults = $true },
             @{ Name = 'value_map_iteration_mutation'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
             @{ Name = 'weak_maps'; Status = 0; Output = ((@('true') * 11) -join "`n"); AllocationLimit = 128 },
-            @{ Name = 'weak_map_prune_iteration'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
+            @{ Name = 'weak_key_maps'; Status = 0; Output = ((@('true') * 14) -join "`n"); AllocationLimit = 256; RuntimeValidation = $true },
+            @{ Name = 'weak_key_nested_lifetime'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 256; RuntimeValidation = $true },
+            @{ Name = 'weak_key_maps_generic'; Status = 0; Output = 'true'; AllocationLimit = 128; RuntimeValidation = $true },
+            @{ Name = 'weak_key_map_null_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_key_map_expired_assignment'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_key_map_revalidate'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_key_map_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
+            @{ Name = 'weak_key_map_duplicate'; Status = 1; Output = 'VO4 duplicate map key'; SweepFaults = $true },
+            @{ Name = 'weak_key_map_exception'; Status = 0; Output = "true`ntrue"; AllocationLimit = 128; RuntimeValidation = $true },
+            @{ Name = 'dual_weak_maps'; Status = 0; Output = ((@('true') * 13) -join "`n"); AllocationLimit = 256; RuntimeValidation = $true },
+            @{ Name = 'dual_weak_maps_generic'; Status = 0; Output = 'true'; AllocationLimit = 128; RuntimeValidation = $true },
+            @{ Name = 'dual_weak_null_key'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'dual_weak_null_value'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'dual_weak_expired_key'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'dual_weak_expired_value'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'dual_weak_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
+            @{ Name = 'weak_map_prune_iteration'; Status = 0; Output = 'true' },
+            @{ Name = 'weak_expiration_nested_iteration'; Status = 0; Output = ((@('true') * 5) -join "`n"); RuntimeValidation = $true },
+            @{ Name = 'weak_list_null_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_map_null_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_list_expired_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_map_expired_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
             @{ Name = 'embedded_maps'; Status = 0; Output = ((@('true') * 8) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'embedded_map_constructor_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'embedded_map_reentrant_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during element construction'; SweepFaults = $true },
@@ -178,15 +213,30 @@ try {
             @{ Name = 'map_pair_weak_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'map_pair_embedded_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
             @{ Name = 'map_stress_order_churn'; Status = 0; Output = ((@('true') * 18) -join "`n"); AllocationLimit = 128 },
-            @{ Name = 'map_stress_shared_collections'; Status = 0; Output = ((@('true') * 10) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'map_stress_shared_collections'; Status = 0; Output = ((@('true') * 9) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'map_stress_shared_collections_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
             @{ Name = 'generic_values'; Status = 0; Output = ((@('true') * 12) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'generic_inference'; Status = 0; Output = ((@('true') * 20) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'generic_constraints'; Status = 0; Output = "5`ntrue`ntrue`ntrue`ntrue`ntrue`n12`n14`n7`n-1`n8`n8`ntrue`ntrue`ntrue`ntrue`ntrue`nitem:9`n9`n8`n20`n11`n11"; RuntimeValidation = $true },
+            @{ Name = 'generic_named_constraints'; Status = 0; Output = "9`n9`n7`n9`n9`n9`n7`n9`n9`n-1`ntrue`n12"; RuntimeValidation = $true },
+            @{ Name = 'generic_named_constraint_exception'; Status = 0; Output = 'failed:8:item:7'; RuntimeValidation = $true },
+            @{ Name = 'generic_multiple_constraints'; Status = 0; Output = "16`n16`nitem:4`n9`n9`n9`n9`n-2`n12`ntrue`n14"; RuntimeValidation = $true },
+            @{ Name = 'generic_multiple_constraint_exception'; Status = 0; Output = 'failed:8:item:7'; RuntimeValidation = $true },
+            @{ Name = 'generic_hashable'; Status = 0; Output = "true`ntrue`ntrue`ntrue`ntrue`n42`nname:5`n6`n16`ntrue`nitem:1`nname:5`n7`n1"; RuntimeValidation = $true; AllocationLimit = 256 },
+            @{ Name = 'generic_hashable_exception'; Status = 0; Output = 'failed:8'; RuntimeValidation = $true },
             @{ Name = 'generic_methods'; Status = 0; Output = "42`nitem:7`nstatic`ntrue`nnamed`ntrue`ntrue`ntrue`nstatic:12`n9`n-1`nfixed`nrecursive:2`n-1`ninherited`n3`nvalue:4`nafter`n8`nswitch`n9`nswitch" },
             @{ Name = 'generic_method_receivers'; Status = 0; Output = "original:1`nreplacement`nvalue:2`nupdated" },
             @{ Name = 'generic_method_exception'; Status = 0; Output = 'failed:item:7' },
             @{ Name = 'generic_type_methods'; Status = 0; Output = "first:1`n2`n7`n9`n9`n7`nstatic`n3`ninitialized`nvalue`n4`n10`ntrue`ntrue`ndone:5`nupdated`n17`npair`ntrue`noriginal:6`nreplacement" },
             @{ Name = 'generic_type_method_exception'; Status = 0; Output = "failed:item:7`njob:item:8" },
+            @{ Name = 'generic_interfaces'; Status = 0; Output = "42`nitem:7`nitem:7`nnote:8`nnote:8`nnote:8`nmapped:12`nlabel:5`nitem:7`nitem:7`ntrue`nexpired`nlate:9"; RuntimeValidation = $true; AllocationLimit = 128 },
+            @{ Name = 'generic_interface_exception'; Status = 0; Output = 'failed:item:7'; RuntimeValidation = $true },
+            @{ Name = 'generic_interface_methods'; Status = 0; Output = "3`n8`n5`nitem:6`nlabel:5`n12`n1`n11`n13`n15`n14`n17`n3`ntrue`ntrue`n21`nlate:9`n-1`n0`n-1`ntrue"; RuntimeValidation = $true; AllocationLimit = 256 },
+            @{ Name = 'generic_interface_method_exception'; Status = 0; Output = 'failed:item:7'; RuntimeValidation = $true },
+            @{ Name = 'generic_inheritance'; Status = 0; Output = "note:3`nnote:3`nvalue:4`nleaf:box:5:5`n6`n103`ntrue`n10`nready`nleaf:box:8:9"; RuntimeValidation = $true },
+            @{ Name = 'generic_inheritance_exception'; Status = 0; Output = 'child:item:7'; RuntimeValidation = $true },
+            @{ Name = 'abstract_generic_classes'; Status = 0; Output = "tea`ntrue`nnote:base:tea:view`n3`nvalue:4`ngeneric:base:coffee:view`ntrue`ngeneric:base:late:view"; RuntimeValidation = $true },
+            @{ Name = 'abstract_generic_exception'; Status = 0; Output = 'child:item:7'; RuntimeValidation = $true },
             @{ Name = 'generic_inferred_string_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'generic_weak'; Status = 0; Output = ((@('true') * 12) -join "`n") },
             @{ Name = 'generic_weak_scope'; Status = 0; Output = 'true'; EmptyBeforeCallocAfter = 2 },
@@ -213,14 +263,25 @@ try {
             @{ Name = 'generic_string_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'generic_modules'; Sources = @('modules/generic_app/main.vo4'); Status = 0; Output = "true`ntrue`ntrue`ntrue`ntrue" },
             @{ Name = 'generic_method_modules'; Sources = @('modules/generic_method_app/main.vo4'); Status = 0; Output = "module`n7`nitem:8`ngeneric`n9`nstruct" },
+            @{ Name = 'generic_constraint_modules'; Sources = @('modules/generic_constraint_app/main.vo4'); Status = 0; Output = "5`ntrue`n14"; RuntimeValidation = $true },
+            @{ Name = 'generic_named_bound_modules'; Sources = @('modules/generic_named_bound_app/main.vo4'); Status = 0; Output = "item:7`n5"; RuntimeValidation = $true },
+            @{ Name = 'multiple_constraint_modules'; Sources = @('modules/multiple_constraint_app/main.vo4'); Status = 0; Output = 'item:7'; RuntimeValidation = $true },
+            @{ Name = 'generic_hashable_modules'; Sources = @('modules/generic_hashable_app/main.vo4'); Status = 0; Output = 'true'; RuntimeValidation = $true },
+            @{ Name = 'generic_interface_modules'; Sources = @('modules/generic_interface_app/main.vo4'); Status = 0; Output = "package:7`nmodule`ncross:2`ntrue"; RuntimeValidation = $true },
+            @{ Name = 'generic_inheritance_modules'; Sources = @('modules/generic_inheritance_app/main.vo4'); Status = 0; Output = "custom:tea:1`ndecorated:coffee`nlabel:sugar"; RuntimeValidation = $true },
             @{ Name = 'sets'; Status = 0; Output = ((@('true') * 16) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'weak_sets'; Status = 0; Output = ((@('true') * 17) -join "`n"); AllocationLimit = 256; RuntimeValidation = $true },
+            @{ Name = 'weak_sets_generic'; Status = 0; Output = "true`ntrue`ntrue`ntrue"; AllocationLimit = 128; RuntimeValidation = $true },
+            @{ Name = 'weak_set_null_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_set_expired_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_set_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a set during iteration'; SweepFaults = $true },
             @{ Name = 'set_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a set during iteration'; SweepFaults = $true },
             @{ Name = 'set_destination_iteration_fault'; Status = 1; Output = 'VO4 cannot structurally modify a set during iteration'; SweepFaults = $true },
             @{ Name = 'set_stress_union_aliases'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'set_stress_intersection_aliases'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'set_stress_difference_aliases'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 128 },
-            @{ Name = 'weak_lists'; Status = 0; Output = "4`ntrue`n8`n8`n3`n8`n8`n1`n8" },
-            @{ Name = 'weak_list_auto_cleanup'; Status = 0; Output = "true`n-1`n9`n3`n9`ntrue`n3`n9`n1" },
+            @{ Name = 'weak_lists'; Status = 0; Output = "4`ntrue`n8`n8`n0`n8`n8`n0`n8" },
+            @{ Name = 'weak_list_auto_cleanup'; Status = 0; Output = "true`n9`n2`n9`n1`n0`n9`n0" },
             @{ Name = 'string_values'; Status = 0; Output = "true`nold:5|new:7`nold:5`nnew:7`ngone`n1234567890123456789012345678901old:5true`nfalse" },
             @{ Name = 'string_fault'; Status = 1; Output = 'VO4 integer arithmetic error' },
             @{ Name = 'string_operations'; Status = 0; Output = (@(("Ch{0}o B{1}nh" -f [char]0xe0, [char]0xec), 'true', 'true', 'true', 'false', '5', '4', '2', '4', '1', 'true', 'true', 'true', '0', '0', 'Hello', 'true', 'bba', ("|B|{0}|n|h|" -f [char]0xec), 'x', 'keep', 'trim', '117', ("Ch{0}o B{1}nh!!!" -f [char]0xe0, [char]0xec), 'true', 'true', '4') -join "`n") },
@@ -328,6 +389,33 @@ try {
         Write-Output $mapProbe.Text
         Write-Output 'PASS map collisions, ordered rehash, allocation rollback, and cleanup'
 
+        & $compiler --emit-c (Join-Path $PSScriptRoot 'weak_sets.vo4') program.c
+        if ($LASTEXITCODE) { throw 'VO4 compilation failed for the weak set runtime probe' }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'weak_set_probe.h') -Destination 'weak_set_probe.h'
+        $probeFiles += 'weak-set-probe.exe'
+        & $tcc '-Wl,--dynamicbase' '-DVO4_RUNTIME_VALIDATE' -DWEAK_SET_PROBE -o weak-set-probe.exe probe.c
+        if ($LASTEXITCODE) { throw 'Weak set runtime probe build failed' }
+        Invoke-CheckedProgram '.\weak-set-probe.exe' @() 0 ''
+        Write-Output 'PASS weak set bounded churn and aliased union allocation rollback'
+
+        & $compiler --emit-c (Join-Path $PSScriptRoot 'weak_key_map_probe.vo4') program.c
+        if ($LASTEXITCODE) { throw 'VO4 compilation failed for the weak key map runtime probe' }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'weak_key_map_probe.h') -Destination 'weak_key_map_probe.h'
+        $probeFiles += 'weak-key-map-probe.exe'
+        & $tcc '-Wl,--dynamicbase' '-DVO4_RUNTIME_VALIDATE' -DWEAK_KEY_MAP_PROBE -o weak-key-map-probe.exe probe.c
+        if ($LASTEXITCODE) { throw 'Weak key map runtime probe build failed' }
+        Invoke-CheckedProgram '.\weak-key-map-probe.exe' @() 0 ''
+        Write-Output 'PASS weak key map bounded churn and allocation rollback'
+
+        & $compiler --emit-c (Join-Path $PSScriptRoot 'dual_weak_probe.vo4') program.c
+        if ($LASTEXITCODE) { throw 'VO4 compilation failed for the dual weak map runtime probe' }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'dual_weak_probe.h') -Destination 'dual_weak_probe.h'
+        $probeFiles += 'dual-weak-probe.exe'
+        & $tcc '-Wl,--dynamicbase' '-DVO4_RUNTIME_VALIDATE' -DDUAL_WEAK_PROBE -o dual-weak-probe.exe probe.c
+        if ($LASTEXITCODE) { throw 'Dual weak map runtime probe build failed' }
+        Invoke-CheckedProgram '.\dual-weak-probe.exe' @() 0 ''
+        Write-Output 'PASS dual weak map bounded churn and allocation rollback'
+
         $managedSource = Join-Path $PSScriptRoot 'managed_structs.vo4'
         & $compiler --emit-c $managedSource program.c
         if ($LASTEXITCODE) { throw 'VO4 compilation failed for the managed struct copy probe' }
@@ -352,12 +440,102 @@ try {
             ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
         & .\compiler-probe.exe @genericInputs
         if ($LASTEXITCODE) { throw "Generic compiler cleanup probe failed ($LASTEXITCODE)" }
+        $patternInputs = 'generic_pattern_cleanup', 'reject_generic_inference', 'reject_generic_type_count' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @patternInputs
+        if ($LASTEXITCODE) { throw "Generic pattern compiler cleanup probe failed ($LASTEXITCODE)" }
+        $probeFiles += 'generic-contract-probe.exe'
+        & $tcc '-Wl,--dynamicbase' '-DCOMPILER_PROBE' '-DGENERIC_CONTRACT_PROBE' -I $compilerSource -o generic-contract-probe.exe probe.c @units
+        if ($LASTEXITCODE) { throw 'Generic contract compiler probe build failed' }
+        $contractInputs = 'generic_contract_cleanup', 'reject_generic_interface_generic_method' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\generic-contract-probe.exe @contractInputs
+        if ($LASTEXITCODE) { throw "Generic contract compiler cleanup probe failed ($LASTEXITCODE)" }
         $weakGenericInputs = 'generic_weak_fault', 'reject_generic_object_value', 'reject_generic_object_conflict' |
             ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
         & .\compiler-probe.exe @weakGenericInputs
         if ($LASTEXITCODE) { throw "Weak generic compiler cleanup probe failed ($LASTEXITCODE)" }
+        $interfaceInputs = 'generic_interface_compiler_cleanup', 'reject_generic_interface_invariant', 'reject_generic_interface_signature', 'reject_generic_interface_constraint' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @interfaceInputs
+        if ($LASTEXITCODE) { throw "Generic interface compiler cleanup probe failed ($LASTEXITCODE)" }
+        $interfaceMethodInputs = 'generic_interface_method_cleanup', 'reject_generic_method_constraints', 'reject_generic_method_type_pattern', 'reject_generic_method_named_constraint', 'reject_generic_method_type_argument' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @interfaceMethodInputs
+        if ($LASTEXITCODE) { throw "Generic interface method compiler cleanup probe failed ($LASTEXITCODE)" }
+        $inheritanceInputs = 'generic_inheritance_compiler_cleanup', 'reject_generic_inheritance_cycle', 'reject_generic_inheritance_override', 'reject_generic_inheritance_constraint' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @inheritanceInputs
+        if ($LASTEXITCODE) { throw "Generic inheritance compiler cleanup probe failed ($LASTEXITCODE)" }
+        $abstractGenericInputs = 'abstract_generic_compiler_cleanup', 'reject_abstract_generic_new', 'reject_abstract_generic_missing_override', 'reject_abstract_generic_bad_override' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @abstractGenericInputs
+        if ($LASTEXITCODE) { throw "Abstract generic compiler cleanup probe failed ($LASTEXITCODE)" }
+        $constraintInputs = 'generic_constraint_compiler_cleanup', 'reject_constraint_numeric_string', 'reject_constraint_integer_float', 'reject_constraint_unmanaged_struct', 'reject_constraint_unmanaged_inferred' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @constraintInputs
+        if ($LASTEXITCODE) { throw "Generic constraint compiler cleanup probe failed ($LASTEXITCODE)" }
+        $namedConstraintInputs = 'generic_named_constraint_cleanup', 'reject_named_constraint_base', 'reject_named_constraint_interface', 'reject_named_constraint_dependent', 'reject_named_constraint_unused' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @namedConstraintInputs
+        if ($LASTEXITCODE) { throw "Named generic constraint compiler cleanup probe failed ($LASTEXITCODE)" }
+        $multipleConstraintInputs = 'generic_multiple_constraint_cleanup', 'reject_multiple_constraint_base', 'reject_multiple_constraint_interface', 'reject_multiple_constraint_managed', 'reject_multiple_constraint_contradiction' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @multipleConstraintInputs
+        if ($LASTEXITCODE) { throw "Multiple generic constraint compiler cleanup probe failed ($LASTEXITCODE)" }
+        $hashableInputs = 'generic_hashable_cleanup', 'reject_hashable_float', 'reject_hashable_nested', 'reject_hashable_late', 'reject_hashable_recursive', 'reject_hashable_conflict' |
+            ForEach-Object { Join-Path $PSScriptRoot ($_ + '.vo4') }
+        & .\compiler-probe.exe @hashableInputs
+        if ($LASTEXITCODE) { throw "Hashable generic constraint compiler cleanup probe failed ($LASTEXITCODE)" }
 
         $rejections = @{
+            reject_hashable_float = "type argument for 'T' must be a hashable type"
+            reject_hashable_nullable = "type argument for 'T' must be a hashable type"
+            reject_hashable_nullable_enum = "type argument for 'T' must be a hashable type"
+            reject_hashable_nested = "generic type argument 'Outer' must be a hashable type"
+            reject_hashable_inferred = "type argument for 'T' must be a hashable type"
+            reject_hashable_object = "type argument for 'T' must be a hashable type"
+            reject_hashable_callable = "type argument for 'T' must be a hashable type"
+            reject_hashable_callable_explicit = "generic type argument 'Callback' must be a hashable type"
+            reject_hashable_conflict = "type parameter 'T' cannot combine object and value constraints"
+            reject_hashable_late = "must be a hashable type"
+            reject_hashable_recursive = 'recursive inline struct'
+            reject_hashable_interface = "type argument for 'T' must be a hashable type"
+            reject_hashable_integer = "type argument for 'T' must be a hashable type"
+            reject_hashable_unmanaged = "type argument for 'T' must be an unmanaged value"
+            reject_multiple_constraint_base = "type argument 'Other' must extend 'Base'"
+            reject_multiple_constraint_interface = "type argument 'Item' must implement 'Named'"
+            reject_multiple_constraint_class = "type argument 'Item' must implement 'Named'"
+            reject_multiple_constraint_numeric = "type argument for 'T' must be an integer type"
+            reject_multiple_constraint_managed = "generic type argument 'Outer' must be an unmanaged value"
+            reject_multiple_constraint_struct = "type argument for 'T' must be a numeric type"
+            reject_multiple_constraint_contradiction = "type parameter 'T' cannot combine object and value constraints"
+            reject_multiple_constraint_named_value = "type parameter 'T' cannot combine object and value constraints"
+            reject_multiple_constraint_missing = "unknown class 'Missing'"
+            reject_multiple_constraint_syntax = 'expected a class or interface constraint'
+            reject_named_constraint_base = "type argument 'Other' must extend 'Base'"
+            reject_named_constraint_interface = "type argument 'Other' must implement 'Reader'"
+            reject_named_constraint_class = "type argument 'Other' must implement 'Reader'"
+            reject_named_constraint_generic = "type argument 'TextReader' must implement 'Reader'"
+            reject_named_constraint_dependent = "type argument 'TextReader' must implement 'Reader'"
+            reject_named_constraint_unused = "unknown class 'Missing'"
+            reject_named_constraint_struct = "struct 'Record' is a value and cannot be used as an object reference"
+            reject_named_constraint_value = "type argument for 'T' must be a class"
+            reject_named_constraint_nullable = "a class or interface constraint cannot be nullable"
+            reject_constraint_numeric_string = "type argument for 'T' must be a numeric type"
+            reject_constraint_numeric_nullable = "type argument for 'T' must be a numeric type"
+            reject_constraint_numeric_explicit_nullable = "type argument for 'T' must be a numeric type"
+            reject_constraint_numeric_enum = "type argument for 'T' must be a numeric type"
+            reject_constraint_integer_float = "type argument for 'T' must be an integer type"
+            reject_constraint_integer_bool = "type argument for 'T' must be an integer type"
+            reject_constraint_method_numeric = "type argument for 'U' must be a numeric type"
+            reject_constraint_unmanaged_string = "type argument for 'T' must be an unmanaged value"
+            reject_constraint_unmanaged_nullable_string = "type argument for 'T' must be an unmanaged value"
+            reject_constraint_unmanaged_struct = "generic type argument 'Outer' must be an unmanaged value"
+            reject_constraint_unmanaged_inferred = "type argument for 'T' must be an unmanaged value"
+            reject_constraint_object = "type argument for 'T' must be an unmanaged value"
+            reject_constraint_class = "expected 'object', got 'unmanaged'"
+            reject_constraint_interface = "expected 'value', got 'numeric'"
             reject_unsafe_scope = "unknown variable 'v_hidden'"
             reject_unsafe_no_block = "expected '{'"
             reject_generic_inference = "cannot infer type arguments for 'identity'"
@@ -384,6 +562,10 @@ try {
             reject_generic_object_conflict = "conflicting inferred class types Note and Other for 'absent'"
             reject_map_key = "type 'Point' is not a supported map key"
             reject_weak_map_value_type = "expected weak reference to 'Note', got 'Other'"
+            reject_weak_key_map_mismatch = "expected weak reference to 'Item', got 'Other'"
+            reject_weak_key_map_embedded_value = 'weak-key maps do not yet support embedded values'
+            reject_dual_weak_key = "expected weak reference to 'Key', got 'Other'"
+            reject_dual_weak_value = "expected weak reference to 'Value', got 'Other'"
             reject_embedded_map_assignment = 'embedded map elements require insert or replace with a constructor'
             reject_strong_field = "object field 's_child' requires w_ or e_"
             reject_strong_parameter = "object parameter 's_node' requires w_"
@@ -396,6 +578,8 @@ try {
             reject_static_strong_reassignment = "cannot reassign static strong property 's_root'"
             reject_static_virtual_method = 'static methods cannot be abstract, virtual, or overrides'
             reject_set_element_type = "type 'float64' is not a supported set element"
+            reject_weak_set_mismatch = "expected weak reference to 'Item', got 'Other'"
+            reject_weak_set_generic_mismatch = 'expected weak reference to'
             reject_strong_closure_capture = "closure cannot capture strong owner 's_node'; capture a weak reference"
             reject_return_closure_owner = "capturing closure owner 's_callback' cannot be returned"
             reject_set_index = 'set elements are accessed with contains() or for-in'
@@ -484,6 +668,38 @@ try {
             reject_generic_type_method_wrong_owner_argument = "expected weak reference to 'Note', got 'Other'"
             reject_generic_type_method_virtual = 'generic methods cannot be virtual, abstract, or overrides'
             reject_generic_type_method_constraint = "type argument for 'U' must be a class"
+            reject_generic_interface_invariant = 'expected weak reference'
+            reject_generic_interface_variance = 'expected weak reference'
+            reject_generic_interface_signature = "method 'read' must be public and match interface"
+            reject_generic_interface_constraint = "generic type argument 'Note' must be a defined value type"
+            reject_generic_interface_arity = "wrong number of type arguments to 'Reader'"
+            reject_generic_interface_missing_args = "generic interface 'Reader' requires explicit type arguments"
+            reject_generic_interface_embed = 'interface references must be weak'
+            reject_generic_interface_generic_method = "method 'read' must be public and match interface 'Reader"
+            reject_generic_method_constraints = "method 'identity' has constraints incompatible with interface 'Numeric'"
+            reject_generic_method_type_pattern = "method 'read' must be public and match interface 'PairReader'"
+            reject_generic_method_named_constraint = "cannot prove method 'read' accepts all constraints of interface 'Reader'"
+            reject_generic_method_type_argument = "type argument for 'T' must be an integer type"
+            reject_generic_method_named_parameter = "method 'call' must be public and match interface 'Caller'"
+            reject_generic_method_arity = "method 'call' must be public and match interface 'Caller'"
+            reject_generic_method_dependent_constraint = "cannot prove method 'read' accepts all constraints of interface 'Reader'"
+            reject_generic_interface_duplicate = "duplicate interface 'Reader'"
+            reject_generic_inheritance_cycle = 'inheritance cycle involving'
+            reject_generic_inheritance_late_cycle = 'inheritance cycle involving'
+            reject_generic_inheritance_mutual_cycle = 'inheritance cycle involving'
+            reject_generic_inheritance_growth = 'generic class specialization limit exceeded'
+            reject_generic_inheritance_missing_super = 'derived constructor must call super(...) with arguments'
+            reject_generic_inheritance_override = "override 'read' must match the base signature"
+            reject_generic_inheritance_constraint = "type argument for 'T' must be a class"
+            reject_generic_inheritance_interface = 'extends requires a base class'
+            reject_generic_inheritance_variance = 'expected weak reference'
+            reject_generic_inheritance_type_parameter = 'extending a type parameter directly is not supported'
+            reject_abstract_generic_new = 'cannot construct abstract class'
+            reject_abstract_generic_new_parameter = 'cannot construct abstract class'
+            reject_abstract_generic_missing_override = "must implement abstract method 'read'"
+            reject_abstract_generic_bad_override = "override 'read' must match the base signature"
+            reject_abstract_generic_concrete = "abstract method 'read' requires an abstract class"
+            reject_abstract_generic_method = 'generic methods cannot be virtual, abstract, or overrides'
             reject_switch_duplicate = 'duplicate switch pattern'
             reject_switch_null_exhaustiveness = "nullable enum switch expression must include 'case null'"
         }
@@ -505,9 +721,13 @@ try {
         Write-Output 'PASS multi-file diagnostics identify the source file'
 
         $moduleRejections = @{
+            multiple_constraint_private = "'generic_named_bound_lib.Hidden' is private to module 'generic_named_bound_lib'"
+            generic_named_bound_private = "'generic_named_bound_lib.Hidden' is private to module 'generic_named_bound_lib'"
             generic_private = "'generic_library._copy' is private to module 'generic_library'"
             generic_method_private = "method '_private' is private"
             generic_type_method_private = "method '_private' is private"
+            generic_interface_private = "'generic_interface_lib.InternalReader' is private to module 'generic_interface_lib'"
+            generic_inheritance_private = "'generic_inheritance_lib._Hidden' is private to module 'generic_inheritance_lib'"
             private_app = "'geometry._multiply' is private to module 'geometry'"
             internal_app = "'geometry.internal_number' is private to module 'geometry'"
             private_type_app = "'geometry._Hidden' is private to module 'geometry'"
@@ -546,7 +766,7 @@ try {
     [Console]::OutputEncoding = $previousEncoding
     # Remove only the files this script creates inside its unique temporary directory.
     foreach ($name in @('probe.c', 'program.c', 'rejected.c', 'embedded_probe.h',
-        'map_probe.h', 'managed_struct_probe.h', 'collection_replacement_probe.h', 'compiler_cleanup_probe.h', 'compiler-output.c', 'compiler-diagnostics.txt') + $probeFiles) {
+        'map_probe.h', 'weak_set_probe.h', 'weak_key_map_probe.h', 'dual_weak_probe.h', 'managed_struct_probe.h', 'collection_replacement_probe.h', 'compiler_cleanup_probe.h', 'compiler-output.c', 'compiler-diagnostics.txt') + $probeFiles) {
         $artifact = Join-Path $scratchPath $name
         if (Test-Path -LiteralPath $artifact) { Remove-Item -LiteralPath $artifact }
     }

@@ -1,0 +1,7 @@
+class Note {}
+class Loop<T : object> extends Loop<T> {}
+void use<T : object>(T w_item) { Loop<T> s_loop = new Loop<T>(); }
+void main() {
+    Note s_note = new Note();
+    use(s_note);
+}

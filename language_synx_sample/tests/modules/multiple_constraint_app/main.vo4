@@ -1,0 +1,9 @@
+module multiple_constraint_app;
+import generic_named_bound_lib as lib;
+string describe<T : lib.Base & lib.Reader>(T w_item) {
+    return w_item?.read() ?? "expired";
+}
+void main() {
+    lib.Item s_item = new lib.Item();
+    print(describe(s_item));
+}

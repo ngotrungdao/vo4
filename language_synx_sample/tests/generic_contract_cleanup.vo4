@@ -1,0 +1,18 @@
+class Base {}
+class Child extends Base {}
+interface Reader<T : object> {}
+class GenericBase<T : object> {}
+class GenericChild<T : object> extends GenericBase<T> implements Reader<T> {}
+
+class ContractProbe {
+    void child<T : Child>() {}
+    void parent<T : Base>() {}
+    void integer<T : integer>() {}
+    void numeric<T : numeric>() {}
+    void object<T : object>() {}
+    void dependent<T : GenericChild<U>, U : object>() {}
+    void wider<T : GenericBase<U>, U : object>() {}
+    void reader<T : Reader<U>, U : object>() {}
+}
+
+void main() {}

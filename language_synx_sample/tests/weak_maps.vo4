@@ -8,7 +8,6 @@ void main() {
     Note w_saved;
     Special s_live = new Special();
     s_live.v_label = "live";
-    s_notes.insert("empty", null);
     {
         Note s_note = new Note();
         s_note.v_label = "owned:" + "note";
@@ -21,17 +20,17 @@ void main() {
         s_notes["extra"] = s_live;
         print((s_notes["dynamic:key"]?.v_label ?? "") == "owned:note" && w_saved != null);
     }
-    print(w_saved == null && s_list[0] == null);
-    print(s_notes["dynamic:key"] == null && s_notes.containsKey("dynamic:key"));
-    print(s_notes.count() == 5 && s_notes.removeExpired() == 3);
+    print(w_saved == null && s_list.isEmpty());
+    print(s_notes["dynamic:key"] == null && s_notes.containsKey("dynamic:key") == false);
+    print(s_notes.count() == 2 && s_notes.removeExpired() == 0);
     string v_order = "";
     for (string v_key in s_notes) {
         v_order = v_order + "|" + v_key;
     }
     print(v_order == "|live|extra" && (s_notes["live"]?.v_label ?? "") == "live");
     s_notes["live"] = w_saved;
-    print(s_notes["live"] == null && s_notes.containsKey("live"));
-    print(s_notes.remove("live") && s_notes.count() == 1 && (s_notes["extra"]?.v_label ?? "") == "live");
+    print(s_notes["live"] == null && s_notes.containsKey("live") == false);
+    print(s_notes.remove("live") == false && s_notes.count() == 1 && (s_notes["extra"]?.v_label ?? "") == "live");
 
     Box s_box = new Box();
     s_box.e_note = new Note();
@@ -43,11 +42,11 @@ void main() {
     for (string v_lookup_key in w_lookup) {
         if (v_lookup_key == "child") {
             s_box.e_note = null;
-            print(w_lookup?.["child"] == null && (w_lookup?.containsKey("child") ?? false));
+            print(w_lookup?.["child"] == null && (w_lookup?.containsKey("child") ?? true) == false);
         }
         v_visited = v_visited + 1;
     }
-    print(v_visited == 2 && (w_lookup?.removeExpired() ?? 0) == 1);
+    print(v_visited == 2 && (w_lookup?.removeExpired() ?? -1) == 0);
     w_lookup?.clear();
     print((w_lookup?.isEmpty() ?? false) && s_live.v_label == "live");
     s_box.e_lookup = null;

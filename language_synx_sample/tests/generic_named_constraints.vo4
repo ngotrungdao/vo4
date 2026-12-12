@@ -1,0 +1,68 @@
+interface Reader { int64 read(); }
+interface TypedReader<T : value> { T read(); }
+interface Handler<T : object> { int64 handle(T w_value); }
+class Base { virtual int64 number() { return 3; } }
+class Child extends Base implements Reader, TypedReader<int64> {
+    override int64 number() { return 7; }
+    int64 read() { return 9; }
+}
+class Grandchild extends Child {}
+class ChildHandler implements Handler<Child> {
+    int64 handle(Child w_value) { return w_value?.read() ?? -1; }
+}
+class Recursive<T : Recursive<T>> {}
+class Derived extends Recursive<Derived> {}
+class ForwardHolder<T : Later> { T e_item; constructor() { this.e_item = new T(); } }
+class Later { int64 value() { return 12; } }
+
+int64 read<T : Reader>(T w_item) { return w_item?.read() ?? -1; }
+int64 number<T : Base>(T w_item) { return w_item?.number() ?? -1; }
+int64 typed<U : value, T : TypedReader<U>>(T w_item) { return w_item?.read() ?? -1; }
+int64 handle<T : Handler<U>, U : object>(T w_handler, U w_value) {
+    return w_handler?.handle(w_value) ?? -1;
+}
+
+class Holder<T : Reader> {
+    T w_item;
+    constructor(T w_item) { this.w_item = w_item; }
+    int64 read() { return this?.w_item?.read() ?? -1; }
+    int64 number<U : Base>(U w_item) { return w_item?.number() ?? -1; }
+}
+struct Helper<T : unmanaged> {
+    T v_value;
+    int64 read<U : Reader>(U w_item) { return w_item?.read() ?? -1; }
+}
+interface Box<T : Reader> { int64 read(T w_item); }
+class BoxImpl implements Box<Child> {
+    int64 read(Child w_item) { return w_item?.read() ?? -1; }
+}
+
+void main() {
+    Child w_expired;
+    {
+        Grandchild s_child = new Grandchild();
+        w_expired = s_child;
+        print(read(s_child));
+        print(read<Grandchild>(s_child));
+        print(number(s_child));
+        print(typed<int64, Grandchild>(s_child));
+        ChildHandler s_handler = new ChildHandler();
+        Child s_handled = new Child();
+        print(handle<ChildHandler, Child>(s_handler, s_handled));
+        Holder<Grandchild> s_holder = new Holder<Grandchild>(s_child);
+        print(s_holder.read());
+        print(s_holder.number(s_child));
+        Helper<int64> v_helper = Helper<int64>(1);
+        print(v_helper.read(s_child));
+        BoxImpl s_box = new BoxImpl();
+        Box<Child> w_box = s_box;
+        Child s_other = new Child();
+        print(w_box?.read(s_other));
+    }
+    print(read(w_expired));
+    Derived s_derived = new Derived();
+    Recursive<Derived> w_recursive = s_derived;
+    print(w_recursive != null);
+    ForwardHolder<Later> s_forward = new ForwardHolder<Later>();
+    print(s_forward.e_item?.value());
+}

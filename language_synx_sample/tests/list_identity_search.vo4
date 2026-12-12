@@ -22,15 +22,14 @@ void main() {
         s_observers.add(s_child);
         s_observers.add(s_target);
         s_observers.add(s_target);
-        s_observers.add(null);
         s_observers.reserve(32);
         print(s_observers.indexOf(s_target) == 1 && s_observers.contains(s_target));
         print(s_observers.indexOf(s_other) == -1 && s_observers.indexOf(s_child) == 0);
-        print(s_observers.indexOf(null) == 3);
+        print(s_observers.indexOf(null) == -1);
     }
-    print(w_expired == null && s_observers.indexOf(w_expired) == 1);
-    print(s_observers.contains(null) && s_observers.indexOf(null) == 1);
-    print(s_observers.removeExpired() == 3 && s_observers.contains(w_expired) == false);
+    print(w_expired == null && s_observers.indexOf(w_expired) == -1);
+    print(s_observers.contains(null) == false && s_observers.indexOf(null) == -1);
+    print(s_observers.removeExpired() == 0 && s_observers.contains(w_expired) == false);
 
     List<embed Note> s_owned = new List<embed Note>();
     s_owned.add(new Note());

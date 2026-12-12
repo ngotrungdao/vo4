@@ -1,0 +1,2 @@
+bool accept<T : object & hashable>(T w_value) { return w_value == null; }
+void main() {}

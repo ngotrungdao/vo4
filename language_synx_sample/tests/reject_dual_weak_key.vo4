@@ -1,0 +1,9 @@
+class Key {}
+class Value {}
+class Other {}
+void main() {
+    Map<weak Key, weak Value> s_map = new Map<weak Key, weak Value>();
+    Other s_key = new Other();
+    Value s_value = new Value();
+    s_map[s_key] = s_value;
+}

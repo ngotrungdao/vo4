@@ -1,0 +1,9 @@
+interface Consumer<T : object> { void use(T w_item); }
+class Base {}
+class Child extends Base {}
+class ChildConsumer implements Consumer<Child> { void use(Child w_item) {} }
+void main() {
+    ChildConsumer s_consumer = new ChildConsumer();
+    Consumer<Child> w_child = s_consumer;
+    Consumer<Base> w_base = w_child;
+}

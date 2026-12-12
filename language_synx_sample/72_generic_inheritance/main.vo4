@@ -1,0 +1,29 @@
+class Product {
+    string v_name;
+    constructor(string v_name) { this.v_name = v_name; }
+}
+
+class ProductBox<T : object> {
+    T e_product;
+    constructor(string v_name) { this.e_product = new T(v_name); }
+    virtual string label() { return this?.e_product?.v_name ?? "unavailable"; }
+}
+
+class StoreBox extends ProductBox<Product> {
+    constructor(string v_name) { super(v_name); }
+    override string label() { return `Store: ${this?.e_product?.v_name}`; }
+}
+
+class ShelfBox<T : object> extends ProductBox<T> {
+    constructor(string v_name) { super(v_name); }
+    override string label() { return `Shelf: ${this?.e_product?.v_name}`; }
+}
+
+void main() {
+    StoreBox s_store = new StoreBox("tea");
+    ShelfBox<Product> s_shelf = new ShelfBox<Product>("coffee");
+    ProductBox<Product> w_box = s_store;
+    print(w_box?.label());
+    w_box = s_shelf;
+    print(w_box?.label());
+}

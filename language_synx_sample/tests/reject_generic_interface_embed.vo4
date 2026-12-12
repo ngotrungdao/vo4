@@ -1,0 +1,3 @@
+interface Reader<T : value> { T read(); }
+class Box { Reader<int64> e_reader; }
+void main() {}

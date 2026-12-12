@@ -1,0 +1,7 @@
+interface Reader<T : value> { T read(); }
+class TextReader implements Reader<string> { string read() { return "text"; } }
+bool accept<T : Reader<int64>>(T w_item) { return w_item == null; }
+void main() {
+    TextReader s_reader = new TextReader();
+    print(accept(s_reader));
+}

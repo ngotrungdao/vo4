@@ -2,8 +2,9 @@ class Item {}
 
 void main() {
     Map<string, weak Item> s_items = new Map<string, weak Item>();
-    s_items.insert("owned:" + "key", null);
+    Item s_item = new Item();
+    s_items.insert("owned:" + "key", s_item);
     for (string v_key in s_items) {
-        s_items.removeExpired();
+        print(s_items.removeExpired() == 0);
     }
 }

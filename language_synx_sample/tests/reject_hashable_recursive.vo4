@@ -1,0 +1,4 @@
+struct A { B v_b; }
+struct B { A v_a; }
+T copy<T : hashable>(T v_value) { return v_value; }
+void main() { A v_value; copy<A>(v_value); }

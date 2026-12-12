@@ -1,0 +1,28 @@
+exception Failure { string v_message; }
+class Note {
+    string v_name;
+    constructor(string v_name) { this.v_name = v_name; }
+}
+class Box<T : object> {
+    T e_item;
+    string v_label;
+    constructor(string v_name) {
+        this.e_item = new T(v_name);
+        this.v_label = `base:${v_name}`;
+    }
+}
+class FailingBox extends Box<Note> {
+    string v_extra;
+    constructor(string v_name) {
+        super(v_name);
+        this.v_extra = `child:${v_name}`;
+        throw Failure(this.v_extra);
+    }
+}
+void main() {
+    try {
+        FailingBox s_box = new FailingBox(`item:${7}`);
+    } catch (Failure v_error) {
+        print(v_error.v_message);
+    }
+}

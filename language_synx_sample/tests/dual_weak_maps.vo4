@@ -1,0 +1,86 @@
+class Key { int64 v_number; }
+class Value { int64 v_number; }
+class Item { int64 v_number; }
+class Holder { Key e_first; Key e_second; Key e_third; Value e_one; Value e_two; Item e_self; }
+
+void main() {
+    Holder s_holder = new Holder();
+    s_holder.e_first = new Key();
+    s_holder.e_second = new Key();
+    s_holder.e_third = new Key();
+    s_holder.e_one = new Value();
+    s_holder.e_two = new Value();
+    s_holder.e_first?.v_number = 1;
+    s_holder.e_second?.v_number = 2;
+    s_holder.e_third?.v_number = 3;
+    s_holder.e_one?.v_number = 10;
+    s_holder.e_two?.v_number = 20;
+    Map<weak Key, weak Value> s_map = new Map<weak Key, weak Value>();
+    print(s_map[null] == null && s_map.containsKey(null) == false && s_map.remove(null) == false);
+    s_map.insert(s_holder.e_first, s_holder.e_one);
+    s_map[s_holder.e_second] = s_holder.e_one;
+    s_map[s_holder.e_third] = s_holder.e_two;
+    print(s_map.count() == 3 && s_map[s_holder.e_first]?.v_number == 10);
+    s_holder.e_one = null;
+    print(s_map.count() == 1 && s_map.containsKey(s_holder.e_first) == false && s_map.containsKey(s_holder.e_second) == false);
+    s_map[s_holder.e_first] = s_holder.e_two;
+    s_map[s_holder.e_second] = s_holder.e_two;
+    int64 v_outer = 0;
+    int64 v_inner = 0;
+    for (Key w_key, Value w_value in s_map) {
+        int64 v_number = w_key?.v_number ?? 0;
+        v_outer = v_outer + v_number;
+        if (v_number == 3) {
+            for (Key w_inner in s_map) {
+                v_inner = v_inner + (w_inner?.v_number ?? 0);
+                if (w_inner?.v_number == 3) { s_holder.e_third = null; }
+            }
+            print(w_key == null && w_value?.v_number == 20);
+        }
+    }
+    print(v_outer == 6 && v_inner == 6 && s_map.count() == 2);
+    s_map[s_holder.e_first] = null;
+    s_map[s_holder.e_first] = null;
+    print(s_map.count() == 1 && s_map.containsKey(s_holder.e_first) == false);
+    s_holder.e_two = null;
+    print(s_map.isEmpty() && s_map.removeExpired() == 0);
+
+    s_holder.e_third = new Key();
+    s_holder.e_third?.v_number = 3;
+    s_holder.e_one = new Value();
+    s_holder.e_two = new Value();
+    s_map[s_holder.e_first] = s_holder.e_one;
+    s_map[s_holder.e_second] = s_holder.e_one;
+    s_map[s_holder.e_third] = s_holder.e_two;
+    int64 v_sum = 0;
+    for (Key w_next, Value w_next_value in s_map) {
+        int64 v_next = w_next?.v_number ?? 0;
+        v_sum = v_sum + v_next;
+        if (v_next == 1) {
+            s_holder.e_one = null;
+            print(w_next != null && w_next_value == null);
+        }
+    }
+    print(v_sum == 4 && s_map.count() == 1 && s_map.containsKey(s_holder.e_third));
+    Value w_expired;
+    { Value s_temp = new Value(); w_expired = s_temp; }
+    s_map[s_holder.e_third] = w_expired;
+    print(s_map.isEmpty() && s_holder.e_third != null);
+
+    Map<weak Item, weak Item> s_self = new Map<weak Item, weak Item>();
+    Map<weak Item, weak Item> s_other = new Map<weak Item, weak Item>();
+    s_holder.e_self = new Item();
+    s_self[s_holder.e_self] = s_holder.e_self;
+    s_other[s_holder.e_self] = s_holder.e_self;
+    print(s_self.count() == 1 && s_self[s_holder.e_self] != null);
+    s_self[s_holder.e_self] = s_holder.e_self;
+    s_holder.e_self = null;
+    print(s_self.isEmpty() && s_other.isEmpty());
+
+    s_holder.e_self = new Item();
+    {
+        Map<weak Item, weak Item> s_short = new Map<weak Item, weak Item>();
+        s_short.insert(s_holder.e_self, s_holder.e_self);
+    }
+    print(s_holder.e_self != null);
+}

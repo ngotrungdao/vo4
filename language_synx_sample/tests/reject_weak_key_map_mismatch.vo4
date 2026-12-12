@@ -1,0 +1,7 @@
+class Item {}
+class Other {}
+void main() {
+    Map<weak Item, int64> s_map = new Map<weak Item, int64>();
+    Other s_other = new Other();
+    s_map[s_other] = 1;
+}

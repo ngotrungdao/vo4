@@ -1,0 +1,3 @@
+class Note {}
+abstract class Base<T : object> { abstract int64 read(); }
+void main() { Base<Note> s_base = new Base<Note>(); }

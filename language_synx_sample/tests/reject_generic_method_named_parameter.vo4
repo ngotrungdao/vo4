@@ -1,0 +1,5 @@
+interface Caller { T call<T : value>(T v_value, {int64 v_extra}); }
+class Bad implements Caller {
+    T call<T : value>(T v_value, {int64 v_other}) { return v_value; }
+}
+void main() {}

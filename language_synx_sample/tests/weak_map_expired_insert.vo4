@@ -1,0 +1,11 @@
+class Item {}
+
+void main() {
+    Map<string, weak Item> s_items = new Map<string, weak Item>();
+    Item w_expired;
+    {
+        Item s_item = new Item();
+        w_expired = s_item;
+    }
+    s_items.insert("key", w_expired);
+}

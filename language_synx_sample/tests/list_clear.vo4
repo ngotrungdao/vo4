@@ -17,7 +17,7 @@ void main() {
     Note s_target = new Note();
     List<weak Note> s_weak = new List<weak Note>();
     s_weak.add(s_target);
-    s_weak.add(null);
+    s_weak.add(s_target);
     print(s_weak.count() == 2 && s_weak.isEmpty() == false);
     List<weak Note> w_alias = s_weak;
     w_alias?.clear();

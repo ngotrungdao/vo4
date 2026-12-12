@@ -1,0 +1,3 @@
+interface Reader<T : value> { T read(); }
+class Child extends Reader<int64> {}
+void main() {}

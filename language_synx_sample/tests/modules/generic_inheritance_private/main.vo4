@@ -1,0 +1,4 @@
+module generic_inheritance_private;
+import generic_inheritance_lib as lib;
+class Invalid extends lib._Hidden<lib.Note> {}
+void main() {}
