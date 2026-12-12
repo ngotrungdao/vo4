@@ -1,0 +1,36 @@
+exception Failure { int64 v_code; }
+class Item {
+    string v_name;
+    constructor(bool v_fail) {
+        this.v_name = "constructed:" + "item";
+        if (v_fail) { throw Failure(7); }
+    }
+}
+class Holder { Map<int64, embed Ending> e_items; }
+class Ending {
+    constructor(Holder w_holder) {
+        w_holder?.e_items = null;
+        throw Failure(8);
+    }
+}
+
+void main() {
+    Map<int64, embed Item> s_items = new Map<int64, embed Item>();
+    s_items.insert(1, new Item(false));
+    Item w_old = s_items[1];
+    try {
+        s_items.replace(1, new Item(true));
+    } catch (Failure v_error) {
+        print(v_error.v_code == 7 && w_old != null &&
+              (s_items[1]?.v_name ?? "") == "constructed:item");
+    }
+    s_items.replace(1, new Item(false));
+    print(w_old == null && s_items[1] != null && s_items.count() == 1);
+    Holder s_holder = new Holder();
+    s_holder.e_items = new Map<int64, embed Ending>();
+    try {
+        s_holder.e_items?.insert(1, new Ending(s_holder));
+    } catch (Failure v_ending_error) {
+        print(v_ending_error.v_code == 8 && s_holder.e_items == null);
+    }
+}

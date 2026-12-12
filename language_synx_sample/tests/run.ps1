@@ -179,6 +179,13 @@ try {
             @{ Name = 'value_map_iteration_mutation'; Status = 1; Output = 'VO4 cannot structurally modify a map during iteration'; SweepFaults = $true },
             @{ Name = 'weak_maps'; Status = 0; Output = ((@('true') * 11) -join "`n"); AllocationLimit = 128 },
             @{ Name = 'weak_key_maps'; Status = 0; Output = ((@('true') * 14) -join "`n"); AllocationLimit = 256; RuntimeValidation = $true },
+            @{ Name = 'weak_key_embedded_maps'; Status = 0; Output = ((@('true') * 13) -join "`n"); AllocationLimit = 256; RuntimeValidation = $true },
+            @{ Name = 'weak_key_embedded_argument_expired'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_key_embedded_constructor_expired'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_key_embedded_reentrant_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during element construction'; SweepFaults = $true },
+            @{ Name = 'weak_key_embedded_null_fault'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
+            @{ Name = 'weak_key_embedded_duplicate_fault'; Status = 1; Output = 'VO4 duplicate map key'; SweepFaults = $true },
+            @{ Name = 'weak_key_embedded_missing_fault'; Status = 1; Output = 'VO4 map key does not exist'; SweepFaults = $true },
             @{ Name = 'weak_key_nested_lifetime'; Status = 0; Output = ((@('true') * 4) -join "`n"); AllocationLimit = 256; RuntimeValidation = $true },
             @{ Name = 'weak_key_maps_generic'; Status = 0; Output = 'true'; AllocationLimit = 128; RuntimeValidation = $true },
             @{ Name = 'weak_key_map_null_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
@@ -201,6 +208,7 @@ try {
             @{ Name = 'weak_list_expired_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
             @{ Name = 'weak_map_expired_insert'; Status = 1; Output = 'VO4 cannot insert a null or expired weak reference'; SweepFaults = $true },
             @{ Name = 'embedded_maps'; Status = 0; Output = ((@('true') * 8) -join "`n"); AllocationLimit = 128 },
+            @{ Name = 'embedded_map_constructor_exception'; Status = 0; Output = "true`ntrue`ntrue"; AllocationLimit = 128; RuntimeValidation = $true },
             @{ Name = 'embedded_map_constructor_fault'; Status = 1; Output = 'VO4 integer arithmetic error'; SweepFaults = $true },
             @{ Name = 'embedded_map_reentrant_fault'; Status = 1; Output = 'VO4 cannot structurally modify a map during element construction'; SweepFaults = $true },
             @{ Name = 'embedded_map_duplicate'; Status = 1; Output = 'VO4 duplicate map key'; SweepFaults = $true },
@@ -405,7 +413,22 @@ try {
         & $tcc '-Wl,--dynamicbase' '-DVO4_RUNTIME_VALIDATE' -DWEAK_KEY_MAP_PROBE -o weak-key-map-probe.exe probe.c
         if ($LASTEXITCODE) { throw 'Weak key map runtime probe build failed' }
         Invoke-CheckedProgram '.\weak-key-map-probe.exe' @() 0 ''
-        Write-Output 'PASS weak key map bounded churn and allocation rollback'
+        Write-Output 'PASS weak key map randomized lifetime model, bounded churn, and allocation rollback'
+
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'deep_weak_cascade_probe.c') -Destination 'deep_weak_cascade_probe.c'
+        $probeFiles += 'deep-weak-cascade-probe.exe', 'deep_weak_cascade_probe.c'
+        & $tcc '-Wl,--dynamicbase' -o deep-weak-cascade-probe.exe deep_weak_cascade_probe.c
+        if ($LASTEXITCODE) { throw 'Deep weak cascade probe build failed' }
+        Invoke-CheckedProgram '.\deep-weak-cascade-probe.exe' @() 0 ''
+        Write-Output 'PASS deep weak cascade iterative cleanup and allocation accounting'
+
+        & $compiler --emit-c (Join-Path $PSScriptRoot 'weak_key_embedded_deep.vo4') program.c
+        if ($LASTEXITCODE) { throw 'VO4 compilation failed for deep embedded-map cascade' }
+        $probeFiles += 'deep-weak-embedded-language.exe'
+        & $tcc '-Wl,--dynamicbase' '-DLANGUAGE_CASCADE_PROBE' -o deep-weak-embedded-language.exe deep_weak_cascade_probe.c
+        if ($LASTEXITCODE) { throw 'Deep embedded-map cascade build failed' }
+        Invoke-CheckedProgram '.\deep-weak-embedded-language.exe' @() 0 "true`ntrue"
+        Write-Output 'PASS deep weak-key embedded-map cascade and allocation accounting'
 
         & $compiler --emit-c (Join-Path $PSScriptRoot 'dual_weak_probe.vo4') program.c
         if ($LASTEXITCODE) { throw 'VO4 compilation failed for the dual weak map runtime probe' }
@@ -563,7 +586,7 @@ try {
             reject_map_key = "type 'Point' is not a supported map key"
             reject_weak_map_value_type = "expected weak reference to 'Note', got 'Other'"
             reject_weak_key_map_mismatch = "expected weak reference to 'Item', got 'Other'"
-            reject_weak_key_map_embedded_value = 'weak-key maps do not yet support embedded values'
+            reject_weak_key_map_embedded_value = 'embedded map insert expects a key and new Item(...)'
             reject_dual_weak_key = "expected weak reference to 'Key', got 'Other'"
             reject_dual_weak_value = "expected weak reference to 'Value', got 'Other'"
             reject_embedded_map_assignment = 'embedded map elements require insert or replace with a constructor'

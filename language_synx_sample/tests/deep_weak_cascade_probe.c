@@ -1,0 +1,101 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef union AllocationHeader {
+    size_t size;
+    long double alignment;
+    void *pointer_alignment;
+} AllocationHeader;
+
+static size_t live_blocks, live_bytes, allocation_attempts;
+
+static void *counted_malloc(size_t size) {
+    ++allocation_attempts;
+    if (size > SIZE_MAX - sizeof(AllocationHeader))
+        return NULL;
+    AllocationHeader *header = malloc(sizeof(*header) + size);
+    if (!header)
+        return NULL;
+    header->size = size;
+    ++live_blocks;
+    live_bytes += size;
+    return header + 1;
+}
+
+static void *counted_calloc(size_t count, size_t size) {
+    if (count && size > SIZE_MAX / count)
+        return NULL;
+    size_t bytes = count * size;
+    void *result = counted_malloc(bytes);
+    if (result)
+        memset(result, 0, bytes);
+    return result;
+}
+
+static void counted_free(void *pointer) {
+    if (!pointer)
+        return;
+    AllocationHeader *header = (AllocationHeader *)pointer - 1;
+    if (!live_blocks || live_bytes < header->size)
+        abort();
+    --live_blocks;
+    live_bytes -= header->size;
+    free(header);
+}
+
+#define malloc counted_malloc
+#define calloc counted_calloc
+#define free counted_free
+#define main sample_main
+#include "program.c"
+#undef main
+
+static unsigned released_values;
+
+static void release_value(VoObject *object) {
+    (void)object;
+    ++released_values;
+}
+
+#ifdef LANGUAGE_CASCADE_PROBE
+int main(void) {
+    int status = sample_main();
+    return status || live_blocks || live_bytes || vo_owners != NULL;
+}
+#else
+int main(void) {
+    enum { DEPTH = 12000 };
+    static const VoTypeInfo target_type = {sizeof(VoObject)};
+    static const VoTypeInfo value_type = {sizeof(VoObject), release_value};
+    VoOwner map_owner, root_owner;
+    VoValueMap *map = vo_map_new_owner(&map_owner, &vo_map_type_1);
+    size_t empty_bytes = 0;
+    for (unsigned round = 0; round < 2; ++round) {
+        VoObject *key = vo_new_owner(&root_owner, &target_type);
+        for (unsigned i = 0; i < DEPTH; ++i) {
+            VoObject *value = vo_allocate_object(&value_type);
+            if (!value) return 1;
+            vo_map_entry_1 staged = {0};
+            staged.key = vo_weak_from_owner(key);
+            staged.header.owned = value;
+            VoWeakControl *weak = staged.key;
+            if (vo_map_put_weak_key(map, &staged.header, 1, offsetof(vo_map_entry_1, weak_entry), &weak))
+                return 2;
+            vo_link_child(&map->header, value);
+            key = value;
+        }
+        size_t attempts = allocation_attempts;
+        vo_release_owner();
+        if (allocation_attempts != attempts || map->count || released_values != (round + 1) * DEPTH ||
+            live_blocks != 2 || vo_pending_expirations)
+            return 3;
+        if (!round) empty_bytes = live_bytes;
+        if (live_bytes != empty_bytes)
+            return 4;
+    }
+    vo_release_owner();
+    return live_blocks || live_bytes || vo_owners != NULL;
+}
+#endif

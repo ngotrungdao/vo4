@@ -1,0 +1,92 @@
+exception Failure { int64 v_code; }
+class Key { int64 v_id; }
+class Leaf {}
+class Holder {
+    Key e_first;
+    Key e_second;
+    Key e_third;
+    Map<weak Key, embed Value> e_map;
+}
+class Value {
+    string v_name;
+    Leaf e_leaf;
+    constructor(string v_name, bool v_fail, Holder w_discard) {
+        this.v_name = v_name + ":owned";
+        this.e_leaf = new Leaf();
+        if (w_discard != null) { w_discard?.e_map = null; }
+        if (v_fail) { throw Failure(7); }
+    }
+}
+class Cache<T : object> { Map<weak T, embed Value> e_map; }
+
+string discard_map(Holder w_holder) {
+    w_holder?.e_map = null;
+    return "discarded";
+}
+
+void main() {
+    Holder s_holder = new Holder();
+    s_holder.e_first = new Key();
+    s_holder.e_second = new Key();
+    s_holder.e_third = new Key();
+    s_holder.e_first?.v_id = 1;
+    s_holder.e_second?.v_id = 2;
+    s_holder.e_third?.v_id = 3;
+    Map<weak Key, embed Value> s_map = new Map<weak Key, embed Value>();
+    s_map.insert(s_holder.e_first, new Value("first", false, null));
+    s_map.insert(s_holder.e_second, new Value("second", false, null));
+    s_map.insert(s_holder.e_third, new Value("third", false, null));
+    Value w_first = s_map[s_holder.e_first];
+    Leaf w_first_leaf = w_first?.e_leaf;
+    s_map.replace(s_holder.e_first, new Value("updated", false, null));
+    print(w_first == null && w_first_leaf == null && (s_map[s_holder.e_first]?.v_name ?? "") == "updated:owned");
+    Value w_old = s_map[s_holder.e_second];
+    try {
+        s_map.replace(s_holder.e_second, new Value("failed", true, null));
+    } catch (Failure v_error) {
+        print(v_error.v_code == 7 && w_old != null &&
+              (s_map[s_holder.e_second]?.v_name ?? "") == "second:owned");
+    }
+    s_map.replace(s_holder.e_second, new Value("after", false, null));
+    print(w_old == null && (s_map[s_holder.e_second]?.v_name ?? "") == "after:owned");
+    int64 v_seen = 0;
+    for (Key w_key, Value w_value in s_map) {
+        v_seen = v_seen + 1;
+        if (w_key?.v_id == 1) {
+            s_holder.e_first = null;
+            print(w_key == null && w_value == null);
+        }
+    }
+    print(v_seen == 3 && s_map.count() == 2);
+    Value w_third = s_map[s_holder.e_third];
+    print(s_map.remove(s_holder.e_third) && w_third == null && s_holder.e_third != null);
+    s_map.clear();
+    print(s_map.isEmpty() && s_holder.e_second != null);
+
+    Cache<Key> s_cache = new Cache<Key>();
+    s_cache.e_map = new Map<weak Key, embed Value>();
+    s_cache.e_map?.insert(s_holder.e_second, new Value("generic", false, null));
+    print((s_cache.e_map?.[s_holder.e_second]?.v_name ?? "") == "generic:owned");
+    Value w_cached = s_cache.e_map?.[s_holder.e_second];
+    s_cache.e_map = null;
+    print(w_cached == null && s_holder.e_second != null);
+
+    s_holder.e_map = new Map<weak Key, embed Value>();
+    Map<weak Key, embed Value> w_map = s_holder.e_map;
+    w_map?.insert(s_holder.e_second, new Value("weak", false, null));
+    Value w_before_failure = w_map?.[s_holder.e_second];
+    try {
+        w_map?.replace(s_holder.e_second, new Value("failure", true, null));
+    } catch (Failure v_weak_error) {
+        print(v_weak_error.v_code == 7 && w_before_failure != null &&
+              (w_map?.[s_holder.e_second]?.v_name ?? "") == "weak:owned");
+    }
+    w_map?.replace(s_holder.e_second, new Value("recovered", false, null));
+    print(w_before_failure == null && (w_map?.[s_holder.e_second]?.v_name ?? "") == "recovered:owned");
+    w_map?.insert(s_holder.e_third, new Value(discard_map(s_holder), false, null));
+    print(w_map == null && s_holder.e_second != null);
+    s_holder.e_map = new Map<weak Key, embed Value>();
+    w_map = s_holder.e_map;
+    w_map?.insert(s_holder.e_second, new Value("constructor", false, s_holder));
+    print(w_map == null && s_holder.e_second != null);
+}

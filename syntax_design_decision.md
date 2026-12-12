@@ -339,7 +339,7 @@ Explicitly appending or removing elements in an actively iterated list raises a 
 
 `Map<K, V>` stores unique keys and value entries. Use `Map<K, weak T>` to store weak references to managed objects, and `Map<K, embed T>` to own objects. Create a map with `new Map<...>()` in an `s_` local or an `e_` field. A `w_` reference can observe it. Supported value key types are `int64`, `bool`, `string`, enums, flags, and structs made recursively from eligible key fields. Value maps support nullable values and structs.
 
-`Map<weak T, V>` uses non-owning object-identity keys and supports value types or weak object references for `V`. Embedded values with weak keys and embedded object keys remain planned; see [planned object-identity collections](language-design-decisions.md#planned-object-identity-collections).
+`Map<weak T, V>` uses non-owning object-identity keys and supports value types, weak references, or embedded objects for `V`. Embedded object keys remain planned; see [planned object-identity collections](language-design-decisions.md#planned-object-identity-collections).
 
 Weak sets and weak-key maps can be disabled independently at compile time with
 `--no-weak-sets` and `--no-weak-map-keys`, respectively. Both are enabled by
@@ -367,6 +367,8 @@ A weak-key map compares object identity. Inserting or assigning with a null or e
 For `Map<weak K, weak V>`, expiration of either target removes the entry and unregisters the other reference, including when both references point to the same object. Inserting requires both targets to be live; assigning a null or expired value removes an existing entry, while a null or expired key is an error.
 
 Embedded maps use `insert(key, new T(...))` for a new key and `replace(key, new T(...))` for an existing key. Indexed access observes the owned object and yields null for a missing key. Replacement destroys the old subtree only after the new one is ready to commit. Removing a key or clearing the map destroys its owned objects. The runtime rejects structural edits through an alias while an element constructor is running.
+
+For `Map<weak K, embed V>`, a key expiring automatically removes its entry and destroys the embedded value; destroying the map does not destroy its weak keys. The key and weak receiver are rechecked after constructor arguments and construction. If construction fails, the staged value is cleaned up and an existing entry remains unchanged unless its key or the map expired.
 
 Key/value iteration binds both values from the current entry before executing the body. Key and value copies are independent of subsequent entry updates. A weak value binding observes the object from that iteration and yields null for an expired target. A weak iterator does not keep the map or its elements alive. Scope exit, `continue`, `break`, `return`, and runtime failure release the loop's copies and temporary weak handles.
 

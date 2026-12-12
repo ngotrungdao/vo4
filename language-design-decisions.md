@@ -333,7 +333,7 @@ Embedded lists use `insertAt(index, new T(...))` with the same bounds. The compi
 
 * Embedded replacement constructs new before destroying old; failure preserves old, no suspension or reentrant structural mutation of same collection.
 
-* Maps hash table with insertion order; value/weak/embed values. Current keys are immutable copied values: integer/string/char/bool/enum/flags/eligible structs/distinct; float, nullable and object keys and custom hash/equality are not currently supported. Approved object-identity key rules are recorded below. Missing null, containsKey, duplicate insert error, replace existing only, value/weak upsert, remove bool. Explicit structural mutation is forbidden during iteration; expired weak values cause automatic entry removal. Key evaluated once, revalidate, missing compound throws. Open addressing and separate ordered entries proposed, randomized string hash, geometric growth, failure preserves state, stable embedded identities.
+* Maps hash table with insertion order; value/weak/embed values. Current keys are supported immutable copied values or weak object identity; float, nullable and embedded object keys and custom hash/equality are not currently supported. Approved object-identity key rules are recorded below. Missing null, containsKey, duplicate insert error, replace existing only, value/weak upsert, remove bool. Explicit structural mutation is forbidden during iteration; expired weak keys or values cause automatic entry removal. Key evaluated once, revalidate, missing compound throws. Open addressing and separate ordered entries proposed, randomized string hash, geometric growth, failure preserves state, stable embedded identities.
 
 The compiler's first map milestone implements value maps with `int64`, `bool`, `string`, and eligible struct keys. The runtime uses open addressing and separate insertion-ordered entry pointers. It hashes strings with an operating-system seed and checks key equality after a hash match. A rehash installs the new buffers only after allocation succeeds. A failed insertion leaves existing keys, values, and order intact, and staged buffers are reclaimed. Structural edits are rejected during active iteration, while updating an existing value is allowed.
 
@@ -359,7 +359,44 @@ The designer approved the following rules and collection syntax for embedded obj
 * Object keys and elements are observed during iteration through weak bindings such as `T w_item`.
 * Failed construction or insertion cleans up staged objects and leaves the collection unchanged. Reentrant mutation, argument revalidation, exception cleanup, and exactly-once release must be addressed in the detailed design.
 
-The designer subsequently chose automatic expiration for weak lists, sets, and maps, including `Set<weak T>` and `Map<weak T, V>`. A weak reference to an owning collection remains distinct from a collection of weak references. Automatic cleanup is implemented for weak lists, weak sets, weak-value maps, and weak-key maps with value or weak values. Weak-key maps with embedded values remain unimplemented:
+#### Embedded identity collections: implementation design
+
+The following is an implementation design, not a claim that embedded keys or
+set elements are available:
+
+* Each inserted key or set element is freshly constructed under a temporary
+  owner. Hashing and equality use its weak-control-block identity; a weak
+  observation may find a live owned object but cannot transfer ownership.
+  The collection retains its existing insertion order.
+* Evaluate the receiver and arguments once in the language's left-to-right
+  order. Revalidate a weak receiver and any weak arguments after evaluation.
+  Construction guards forbid structural mutation through aliases while an
+  element constructor is active; a surviving collection's guard must also be
+  reset when construction throws. A failed or abandoned operation destroys its
+  staged objects without publishing an entry.
+* Publishing an entry transfers the staged ownership only after all fallible
+  allocation, validation, and registration succeed. Removal first detaches the
+  entry and any weak registrations, then destroys its owned key or element and
+  its value as applicable. Cascading weak expiration must be drained before
+  returning to user code. Clear and collection destruction must also handle
+  callbacks that remove other entries without double destruction.
+* A map entry can own both its key and an embedded value, so the existing single
+  `VoMapEntry.owned` pointer is insufficient for this case. The runtime must
+  represent both owned subtrees and clean them independently, including when a
+  weak value expires and automatically removes an entry. It must not infer that
+  one owned object contains the other.
+* Tests should cover separate and simultaneous key/value destruction, weak
+  value expiration, aliasing, constructor exceptions, receiver expiration,
+  active iteration, cascading cleanup, allocation-failure rollback, and
+  bounded churn with allocation accounting. Retained capacity may reflect the
+  peak live size; tests cannot prove the absence of all leaks.
+
+The results of union, intersection, and difference for `Set<embed T>` remain
+undecided: existing owned objects cannot be copied or adopted into another
+owning set. Those operations require a separate design decision before being
+enabled for embedded sets.
+
+The designer subsequently chose automatic expiration for weak lists, sets, and maps, including `Set<weak T>` and `Map<weak T, V>`. A weak reference to an owning collection remains distinct from a collection of weak references. Automatic cleanup is implemented for weak lists, weak sets, weak-value maps, and weak-key maps with value, weak, or embedded values:
 
 The compiler independently disables weak sets with `--no-weak-sets` and weak
 map keys with `--no-weak-map-keys`; both are enabled by default. These are
@@ -376,38 +413,32 @@ Automatic removal avoids accumulation of expired entries, but live entries and r
 
 Weak-set union, intersection, and difference produce weak observations and support destination aliasing. The earlier proposed weak-set results for embedded set operations and weak-key cleanup APIs are not approved for implementation. Union, intersection, and difference cannot produce another owning set containing the same embedded objects; their behavior for embedded sets remains open. Existing value-set operations remain unchanged.
 
-Weak-key maps with embedded values must remain rejected until cascading
-invalidation is safe. Removing an expired entry may destroy its embedded
-subtree while another ownership traversal or collection operation is active.
-Any solution must keep active traversal and collection pointers valid, handle
-overlapping destruction requests exactly once without an unbounded retained
-queue, and finish expiration before returning to user code. Collection `clear`
-and replacement, nested maps and lists, and runtime validation during callbacks
-must be included in that analysis. Staged construction must revalidate both the
-key and receiver and preserve the old value on failure. The existing nested
-weak-key lifetime tests exercise currently supported value maps; they do not
-establish safety for embedded values.
+Weak-key maps with embedded values revalidate the key and receiver around
+construction. The staged value remains on the cleanup stack until installation;
+successful installation transfers it before destroying a previous value.
+Constructor exceptions reset the map's construction guard. Cascading expiration
+uses an allocation-free intrusive worklist, drained before user code resumes.
+Map and embedded-list clear detach their contents before invalidation. Tests
+cover nested and overlapping destruction, rollback, and bounded churn, but do
+not prove absence of all memory errors.
 
 A synthetic runtime experiment attaching an owned child to an existing weak-key
 entry exposed a runtime-validation failure when key expiration recursively
 destroyed that child: the expiring registration had been unlinked but remained
 in the debug registry. Validation now tracks the in-progress invalidation and
 continues checking the remaining registrations. Synthetic cascading and
-collection-first probes check exactly-once destruction and allocation cleanup;
-they bypass the language's type rejection and do not establish that embedded
-values are safe to enable.
+collection-first probes check exactly-once destruction and allocation cleanup.
 
 A separate synthetic runtime probe built a 12,000-entry chain in which each
 entry's embedded value was the next entry's weak key. Destroying the first key
-overflowed the Windows thread stack because expiration recursively destroys
-each following value. The probe bypassed the language's type rejection; this
-is a blocker for enabling the type, not a demonstrated failure of an accepted
-Vo4 program. Cleanup must process such chains iteratively without allocating
-during destruction or retaining expired entries afterward. A pending-destruction
-design must also handle overlapping subtrees and collection `clear` without
-invalidating active traversal or collection pointers.
+previously overflowed the Windows thread stack. Expired owned values now use an
+intrusive, allocation-free worklist and the probe checks two 12,000-entry
+cascades for exactly-once cleanup and stable empty-map memory use. Map and
+embedded-list clearing detach their contents before invalidation so callbacks
+cannot invalidate the clearing operation's storage. A language-level 12,000-entry
+cascade also checks that all allocations are released.
 
-Weak sets and weak-key maps use shared weak-control-block identity and unregister entries when either the target or collection dies. Remaining operational details, including embedded set operations, reentrancy, construction sequencing, and argument revalidation, remain open. Obtain approval for any further new syntax before implementation. Tests must cover identity reuse, ownership, aliasing, automatic expiration, iteration, cascading cleanup, and allocation-failure accounting; passing tests is not proof of leak freedom.
+Weak sets and weak-key maps use shared weak-control-block identity and unregister entries when either the target or collection dies. Operational details for embedded set elements remain open. Obtain approval for any further new syntax before implementation. Tests must cover identity reuse, ownership, aliasing, automatic expiration, iteration, cascading cleanup, and allocation-failure accounting; passing tests is not proof of leak freedom.
 
 * Binary Array<byte>/List<byte> contiguous, explicit endian, safe unaligned access, validate entire range before writes, no partial write/raw pointer, snapshot cross-isolate.
 
@@ -1830,7 +1861,7 @@ An attempted structural edit to a live list with active iterators raises a runti
 
 [Transcript message 248](Programming%20Memory%20Model.md#248-assistant)
 
-The object-key prohibition in CO-100 and CO-102 is historical. Weak object-identity keys with value-type or weak values are implemented as described in §6; embedded keys and weak-key maps with embedded values remain planned.
+The object-key prohibition in CO-100 and CO-102 is historical. Weak object-identity keys with value-type, weak, or embedded values are implemented as described in §6; embedded keys remain planned.
 
 | Rule   | Recorded decision                                                        | V1 note |
 | ------ | ------------------------------------------------------------------------ | ------- |

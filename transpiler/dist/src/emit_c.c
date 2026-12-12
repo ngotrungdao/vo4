@@ -1451,28 +1451,39 @@ static Value lower_set_combine(Expression *e, Binding *binding, const char *oper
 }
 
 static void lower_map_embedded_store(MapType *map, Expression *creation, const char *receiver,
-                                     const char *held, const char *staged, int replacing) {
+                                     const char *held, const char *staged, const char *weak_key, int replacing) {
     Class *class_type = map->referent;
-    fprintf(output, "    vo_map_require(vo_map_check_embedded(%s, &%s.key, %d));\n",
-            receiver, staged, replacing);
+    const char *check = weak_key ?
+        format("vo_map_check_weak_embedded(%s, &%s, %d)", receiver, weak_key, replacing) :
+        format("vo_map_check_embedded(%s, &%s.key, %d)", receiver, staged, replacing);
+    fprintf(output, "    vo_map_require(%s);\n", check);
     const char *arguments = constructor_arguments(class_type, 0, creation->arguments);
     if (held)
         fprintf(output, "    %s = (VoValueMap *)vo_weak_target(%s);\n    if (%s) {\n", receiver, held, receiver);
-    fprintf(output, "    vo_map_require(vo_map_check_embedded(%s, &%s.key, %d));\n",
-            receiver, staged, replacing);
+    fprintf(output, "    vo_map_require(%s);\n", check);
     const char *entry;
     const char *object = stage_object(class_type, &entry);
     if (class_type->constructor) {
-        fprintf(output, "    %s->constructing = 1;\n", receiver);
+        const char *guard = format("vo_map_constructing_owner_%d", ++temporary_id);
+        const char *weak = format("vo_map_constructing_weak_%d", ++temporary_id);
+        fprintf(output, "    VoWeakControl *%s = vo_weak_from_owner((VoObject *)%s);\n"
+                        "    VoOwner %s;\n"
+                        "    vo_map_begin_construction(&%s, &%s);\n",
+                weak, receiver, guard, guard, weak);
         call_constructor(class_type, object, arguments);
+        fputs("    vo_release_owner();\n", output);
         if (held)
             fprintf(output, "    %s = (VoValueMap *)vo_weak_target(%s);\n    if (%s) {\n", receiver, held, receiver);
-        fprintf(output, "    %s->constructing = 0;\n", receiver);
     }
-    fprintf(output, "    vo_map_require(vo_map_put_embedded(%s, &%s.key, &%s.header, (VoObject *)%s, %d));\n",
-            receiver, staged, staged, object, replacing);
-    fprintf(output, "    vo_disarm_owner(&%s);\n", entry);
-    clear_moved_storage(format("%s.key", staged), map->key);
+    if (weak_key) {
+        fprintf(output, "    vo_map_require(vo_map_put_weak_embedded(%s, &%s.header, offsetof(%s, weak_entry), &%s, &%s, %d));\n",
+                receiver, staged, map_entry_type(map), weak_key, entry, replacing);
+    } else {
+        fprintf(output, "    vo_map_require(vo_map_put_embedded(%s, &%s.key, &%s.header, (VoObject *)%s, %d));\n",
+                receiver, staged, staged, object, replacing);
+        fprintf(output, "    vo_disarm_owner(&%s);\n", entry);
+        clear_moved_storage(format("%s.key", staged), map->key);
+    }
     if (held) {
         if (class_type->constructor)
             fputs("    } else vo_release_owner();\n", output);
@@ -1587,7 +1598,7 @@ static Value lower_map_operation(Expression *e, Binding *binding, Expression *re
             fputs("    }\n", output);
         }
     } else if (storing && embedded) {
-        lower_map_embedded_store(map, key->next, receiver, held, staged, replacing);
+        lower_map_embedded_store(map, key->next, receiver, held, staged, weak_key, replacing);
     } else if (storing) {
         Expression *input = inserting ? key->next : replacement;
         const char *weak = NULL;
@@ -4385,14 +4396,16 @@ static void emit_map_type(MapType *type) {
     int id = -type->id;
     const char *entry = map_entry_type(type);
     if (type->key == WEAK && type->value != VOID) {
-        fprintf(output, "typedef struct { VoMapEntry header; VoWeakControl *key; VoWeakEntry *weak_entry; %s value; } %s;\n"
+        fprintf(output, "typedef struct { VoMapEntry header; VoWeakControl *key; VoWeakEntry *weak_entry; %s } %s;\n"
                         "static uint64_t vo_map_hash_%d(const void *key, uint64_t seed) {\n"
                         "    return vo_map_mix(seed, (uintptr_t)*(VoWeakControl * const *)key);\n}\n"
                         "static int vo_map_equal_%d(const VoMapEntry *entry, const void *key) {\n"
                         "    return ((const %s *)entry)->key == *(VoWeakControl * const *)key;\n}\n"
                         "static void vo_map_drop_%d(VoMapEntry *entry) {\n"
                         "    vo_weak_entry_drop(&((%s *)entry)->weak_entry);\n",
-                type->value == WEAK ? "VoWeakEntry *" : c_type(type->value), entry, id, id, entry, id, entry);
+                type->value == EMBEDDED ? "" :
+                format("%s value;", type->value == WEAK ? "VoWeakEntry *" : c_type(type->value)),
+                entry, id, id, entry, id, entry);
         if (type->value == WEAK)
             fprintf(output, "    vo_weak_entry_drop(&((%s *)entry)->value);\n", entry);
         else

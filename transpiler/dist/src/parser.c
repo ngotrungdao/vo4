@@ -408,8 +408,6 @@ static Token parse_object_type(Parser *p, int *list_type) {
             referent = parse_weak_collection_referent(p);
             value = WEAK;
         } else if (take(p, "embed")) {
-            if (key == WEAK)
-                fail("weak-key maps do not yet support embedded values");
             referent = parse_named_type(p);
             referent = parse_generic_suffix(p, referent);
             value = EMBEDDED;

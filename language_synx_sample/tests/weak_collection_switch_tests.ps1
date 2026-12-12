@@ -25,6 +25,7 @@ function Expect($result, $success, $message) {
 try {
     Write-Fixture 'direct\sets.vo4' 'class Item {} void main() { Set<weak Item> s_items = new Set<weak Item>(); }'
     Write-Fixture 'direct\maps.vo4' 'class Item {} void main() { Map<weak Item, int64> s_items = new Map<weak Item, int64>(); }'
+    Write-Fixture 'direct\embedded.vo4' 'class Item {} void main() { Map<weak Item, embed Item> s_items = new Map<weak Item, embed Item>(); }'
     Write-Fixture 'direct\generic.vo4' 'class Item {} class Unused<T : object> { Set<weak Item> e_items; } void main() {}'
     Write-Fixture 'direct\genericmap.vo4' 'class Item {} void unused<T : value>() { Map<weak Item, int64> s_items = new Map<weak Item, int64>(); } void main() {}'
     $setError = 'weak sets are disabled by compiler option'
@@ -32,6 +33,7 @@ try {
     foreach ($case in @(
         @{ File = 'sets.vo4'; Flag = '--no-weak-sets'; Error = $setError },
         @{ File = 'maps.vo4'; Flag = '--no-weak-map-keys'; Error = $mapError },
+        @{ File = 'embedded.vo4'; Flag = '--no-weak-map-keys'; Error = $mapError },
         @{ File = 'generic.vo4'; Flag = '--no-weak-sets'; Error = $setError },
         @{ File = 'genericmap.vo4'; Flag = '--no-weak-map-keys'; Error = $mapError }
     )) {

@@ -1,0 +1,17 @@
+class Item {}
+
+void main() {
+    Map<weak Item, embed Item> s_map = new Map<weak Item, embed Item>();
+    {
+        Item s_root = new Item();
+        Item w_key = s_root;
+        int64 v_index = 0;
+        while (v_index < 12000) {
+            s_map.insert(w_key, new Item());
+            w_key = s_map[w_key];
+            v_index = v_index + 1;
+        }
+        print(s_map.count() == 12000);
+    }
+    print(s_map.isEmpty());
+}
